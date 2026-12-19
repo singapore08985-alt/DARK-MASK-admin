@@ -7,6 +7,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.lifecycle.ViewModelProvider
 import com.example.data.AdminRepository
+import com.example.data.DarkMaskFirebaseInitializer
 import com.example.data.FirebaseAdminAuthClient
 import com.example.data.FirebaseAdminDatabaseClient
 import com.example.ui.AdminViewModel
@@ -20,6 +21,8 @@ class MainActivity : ComponentActivity() {
         statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
     )
+
+    DarkMaskFirebaseInitializer.ensureInitialized(applicationContext)
 
     val repository = AdminRepository(
         authClient = FirebaseAdminAuthClient(applicationContext),

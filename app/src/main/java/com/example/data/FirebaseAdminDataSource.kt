@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import android.util.Log
 import com.darkmask.core.DarkMaskConstants
 import com.darkmask.core.RecentChange
 import com.darkmask.core.StoreApp
@@ -8,6 +9,7 @@ import com.darkmask.core.StoreCategory
 import com.darkmask.core.StoreSettings
 import com.darkmask.core.StoreValidators
 import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
 import com.google.firebase.auth.FirebaseAuthInvalidUserException
@@ -22,15 +24,63 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 
+private const val TAG = "DarkMaskFirebase"
+
+/**
+ * Ensures FirebaseApp is initialized using the generated google-services.json
+ * resources, with an explicit resource-backed FirebaseOptions fallback so
+ * initialization succeeds even if ContentProvider auto-init did not run.
+ */
+object DarkMaskFirebaseInitializer {
+
+  @Volatile
+  var lastInitError: String? = null
+    private set
+
+  fun ensureInitialized(context: Context): FirebaseApp? {
+    val appContext = context.applicationContext ?: context
+    return try {
+      val existing = FirebaseApp.getApps(appContext).firstOrNull()
+      if (existing != null) {
+        lastInitError = null
+        return existing
+      }
+
+      val defaultInit = FirebaseApp.initializeApp(appContext)
+      if (defaultInit != null) {
+        lastInitError = null
+        return defaultInit
+      }
+
+      // Fallback directly to generated string resources from app/google-services.json
+      val options = FirebaseOptions.fromResource(appContext)
+      if (options != null) {
+        val fromOptions = FirebaseApp.initializeApp(appContext, options)
+        lastInitError = null
+        return fromOptions
+      }
+
+      lastInitError = "google-services.json resources (google_app_id / project_id) not found in package ${appContext.packageName}."
+      Log.e(TAG, lastInitError!!)
+      null
+    } catch (t: Throwable) {
+      lastInitError = "${t.javaClass.simpleName}: ${t.localizedMessage ?: "Firebase init error"}"
+      Log.e(TAG, "Failed to initialize FirebaseApp", t)
+      null
+    }
+  }
+}
+
 class FirebaseAdminAuthClient(private val context: Context) : AdminAuthClient {
 
   private fun authOrNull(): FirebaseAuth? {
-    return runCatching {
-      if (FirebaseApp.getApps(context).isEmpty()) {
-        FirebaseApp.initializeApp(context)
-      }
-      if (FirebaseApp.getApps(context).isEmpty()) null else FirebaseAuth.getInstance()
-    }.getOrNull()
+    val app = DarkMaskFirebaseInitializer.ensureInitialized(context) ?: return null
+    return try {
+      FirebaseAuth.getInstance(app)
+    } catch (t: Throwable) {
+      Log.e(TAG, "FirebaseAuth.getInstance failed", t)
+      null
+    }
   }
 
   override val isConfigured: Boolean
@@ -77,28 +127,30 @@ class FirebaseAdminAuthClient(private val context: Context) : AdminAuthClient {
 class FirebaseAdminDatabaseClient(private val context: Context) : AdminDatabaseClient {
 
   private fun databaseOrNull(): FirebaseDatabase? {
-    return runCatching {
-      if (FirebaseApp.getApps(context).isEmpty()) {
-        FirebaseApp.initializeApp(context)
-      }
-      if (FirebaseApp.getApps(context).isEmpty()) {
+    val app = DarkMaskFirebaseInitializer.ensureInitialized(context) ?: return null
+    val url = app.options.databaseUrl?.takeIf { it.isNotBlank() }
+        ?: DarkMaskConstants.FIREBASE_DATABASE_URL.trimEnd('/')
+    return try {
+      FirebaseDatabase.getInstance(app, url)
+    } catch (t: Throwable) {
+      Log.e(TAG, "FirebaseDatabase.getInstance($url) failed", t)
+      try {
+        FirebaseDatabase.getInstance(app)
+      } catch (t2: Throwable) {
+        Log.e(TAG, "FirebaseDatabase.getInstance(app) fallback failed", t2)
         null
-      } else {
-        FirebaseDatabase.getInstance(DarkMaskConstants.FIREBASE_DATABASE_URL)
       }
-    }.getOrNull()
+    }
   }
 
   private fun configuredProjectMismatch(): String? {
-    return runCatching {
-      val app = FirebaseApp.getApps(context).firstOrNull() ?: return null
-      val actualId = app.options.projectId
-      if (!actualId.isNullOrBlank() && actualId != DarkMaskConstants.FIREBASE_PROJECT_ID) {
-        "google-services.json points to '$actualId' instead of '${DarkMaskConstants.FIREBASE_PROJECT_ID}'."
-      } else {
-        null
-      }
-    }.getOrNull()
+    val app = DarkMaskFirebaseInitializer.ensureInitialized(context) ?: return null
+    val actualId = app.options.projectId
+    return if (!actualId.isNullOrBlank() && actualId != DarkMaskConstants.FIREBASE_PROJECT_ID) {
+      "google-services.json points to '$actualId' instead of '${DarkMaskConstants.FIREBASE_PROJECT_ID}'."
+    } else {
+      null
+    }
   }
 
   override val isConfigured: Boolean
@@ -112,7 +164,8 @@ class FirebaseAdminDatabaseClient(private val context: Context) : AdminDatabaseC
         ?: return flowOf(
             Result.failure(
                 IllegalStateException(
-                    "Missing app/google-services.json for project ${DarkMaskConstants.FIREBASE_PROJECT_ID} (package: com.aistudio.darkmask.admwxq)."
+                    DarkMaskFirebaseInitializer.lastInitError
+                        ?: "Missing app/google-services.json for project ${DarkMaskConstants.FIREBASE_PROJECT_ID} (package: com.aistudio.darkmask.admwxq)."
                 )
             )
         )
@@ -217,7 +270,8 @@ class FirebaseAdminDatabaseClient(private val context: Context) : AdminDatabaseC
     val database = databaseOrNull()
         ?: return Result.failure(
             IllegalStateException(
-                "Firebase is not configured. Add app/google-services.json for ${DarkMaskConstants.FIREBASE_PROJECT_ID}."
+                DarkMaskFirebaseInitializer.lastInitError
+                    ?: "Firebase is not configured. Add app/google-services.json for ${DarkMaskConstants.FIREBASE_PROJECT_ID}."
             )
         )
     return suspendCancellableCoroutine { continuation ->
