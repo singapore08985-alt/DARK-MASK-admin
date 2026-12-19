@@ -47,13 +47,13 @@ jobs:
         run: |
           if [ -n "$GOOGLE_SERVICES_JSON" ]; then
             printf '%s' "$GOOGLE_SERVICES_JSON" | base64 --decode > app/google-services.json
-          else
-            echo "No GOOGLE_SERVICES_JSON secret configured; building :app with MissingGoogleServicesStrategy.WARN."
+          elif [ ! -f app/google-services.json ]; then
+            echo "::warning::app/google-services.json is missing! Commit app/google-services.json or set the GOOGLE_SERVICES_JSON secret so Admin Firebase Login works."
           fi
           if [ -n "$PUBLIC_GOOGLE_SERVICES_JSON" ]; then
             printf '%s' "$PUBLIC_GOOGLE_SERVICES_JSON" | base64 --decode > publicstore/google-services.json
-          else
-            echo "No PUBLIC_GOOGLE_SERVICES_JSON secret configured; :publicstore will use read-only HTTPS REST fallback."
+          elif [ ! -f publicstore/google-services.json ]; then
+            echo "No publicstore/google-services.json present; :publicstore will use read-only HTTPS REST fallback."
           fi
 
       - name: Run unit & Robolectric tests across all modules
