@@ -1,0 +1,30 @@
+{
+  "project_info": {
+    "project_number": "993200165413",
+    "firebase_url": "https://dark-mask-ai-r-default-rtdb.firebaseio.com",
+    "project_id": "dark-mask-ai-r",
+    "storage_bucket": "dark-mask-ai-r.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:993200165413:android:f033e1b16e82101b48a5cc",
+        "android_client_info": {
+          "package_name": "com.aistudio.darkmask.admwxq"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCKLUokJjAI2rW5_ctkCCGyk1YjCq4tV2Q"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

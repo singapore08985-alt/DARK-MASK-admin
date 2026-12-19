@@ -140,7 +140,7 @@ class FirebaseAdminDatabaseClient(private val context: Context) : AdminDatabaseC
         )
       }
 
-      fun makeListener(onData: (DataSnapshot) -> Unit) = object : ValueEventListener {
+      fun makeListener(nodeName: String, onData: (DataSnapshot) -> Unit) = object : ValueEventListener {
         override fun onDataChange(snapshot: DataSnapshot) {
           onData(snapshot)
           emitSnapshot()
@@ -148,9 +148,9 @@ class FirebaseAdminDatabaseClient(private val context: Context) : AdminDatabaseC
 
         override fun onCancelled(error: DatabaseError) {
           val msg = if (error.code == DatabaseError.PERMISSION_DENIED) {
-            "Permission denied by Firebase Security Rules. Sign in with the authorized owner UID."
+            "Permission denied on /$nodeName. Deploy database.rules.json in Firebase Console → Realtime Database → Rules."
           } else {
-            error.message.ifBlank { "Realtime Database sync error." }
+            "/$nodeName: ${error.message.ifBlank { "Realtime Database sync error." }}"
           }
           trySend(Result.failure(IllegalStateException(msg)))
         }
@@ -163,32 +163,32 @@ class FirebaseAdminDatabaseClient(private val context: Context) : AdminDatabaseC
       val settingsRef = database.getReference(DarkMaskConstants.NODE_STORE_SETTINGS)
       val changesRef = database.getReference(DarkMaskConstants.NODE_RECENT_CHANGES)
 
-      val draftListener = makeListener { snap ->
+      val draftListener = makeListener(DarkMaskConstants.NODE_DRAFT_APPS) { snap ->
         drafts = snap.children.mapNotNull { child ->
           val map = child.value as? Map<*, *> ?: return@mapNotNull null
           StoreApp.fromMap(child.key.orEmpty(), map)
         }
       }
-      val publishedListener = makeListener { snap ->
+      val publishedListener = makeListener(DarkMaskConstants.NODE_PUBLISHED_APPS) { snap ->
         published = snap.children.mapNotNull { child ->
           val map = child.value as? Map<*, *> ?: return@mapNotNull null
           StoreApp.fromMap(child.key.orEmpty(), map)
         }
       }
-      val featuredListener = makeListener { snap ->
+      val featuredListener = makeListener(DarkMaskConstants.NODE_FEATURED_APPS) { snap ->
         featured = snap.children.mapNotNull { it.key }.toSet()
       }
-      val categoriesListener = makeListener { snap ->
+      val categoriesListener = makeListener(DarkMaskConstants.NODE_CATEGORIES) { snap ->
         categories = snap.children.mapNotNull { child ->
           val map = child.value as? Map<*, *> ?: return@mapNotNull null
           StoreCategory.fromMap(child.key.orEmpty(), map)
         }
       }
-      val settingsListener = makeListener { snap ->
+      val settingsListener = makeListener(DarkMaskConstants.NODE_STORE_SETTINGS) { snap ->
         val map = snap.value as? Map<*, *>
         settings = if (map != null) StoreSettings.fromMap(map) else StoreSettings()
       }
-      val changesListener = makeListener { snap ->
+      val changesListener = makeListener(DarkMaskConstants.NODE_RECENT_CHANGES) { snap ->
         changes = snap.children.mapNotNull { child ->
           val map = child.value as? Map<*, *> ?: return@mapNotNull null
           RecentChange.fromMap(child.key.orEmpty(), map)
