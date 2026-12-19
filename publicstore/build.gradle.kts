@@ -35,7 +35,24 @@ android {
   }
 
   testOptions {
-    unitTests { isIncludeAndroidResources = true }
+    unitTests {
+      isIncludeAndroidResources = true
+      all {
+        it.systemProperty(
+            "robolectric.dependency.repo.url",
+            System.getProperty(
+                "robolectric.dependency.repo.url",
+                "https://maven-central.storage-download.googleapis.com/maven2"
+            )
+        )
+        System.getProperty("robolectric.offline")?.let { offline ->
+          it.systemProperty("robolectric.offline", offline)
+        }
+        System.getProperty("robolectric.dependency.dir")?.let { dir ->
+          it.systemProperty("robolectric.dependency.dir", dir)
+        }
+      }
+    }
   }
 }
 

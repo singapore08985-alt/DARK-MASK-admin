@@ -26,6 +26,37 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Cache Robolectric SDK 36 runtime JAR
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-sdk36-16-robolectric-13921718-i7-v1
+
+      - name: Pre-fetch & verify Robolectric SDK 36 runtime JAR (avoids HttpURLConnection redirect/race failures)
+        run: |
+          VER="16-robolectric-13921718-i7"
+          DEST="$HOME/.m2/repository/org/robolectric/android-all-instrumented/$VER"
+          BASE_URL="https://maven-central.storage-download.googleapis.com/maven2/org/robolectric/android-all-instrumented/$VER"
+          FALLBACK_URL="https://repo1.maven.org/maven2/org/robolectric/android-all-instrumented/$VER"
+          mkdir -p "$DEST"
+          for file in \
+            "android-all-instrumented-$VER.jar" \
+            "android-all-instrumented-$VER.jar.sha512" \
+            "android-all-instrumented-$VER.pom" \
+            "android-all-instrumented-$VER.pom.sha512"; do
+            if [ ! -s "$DEST/$file" ]; then
+              curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 "$BASE_URL/$file" -o "$DEST/$file" \
+                || curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 "$FALLBACK_URL/$file" -o "$DEST/$file"
+            fi
+          done
+          EXPECTED_SHA="$(awk '{print $1}' "$DEST/android-all-instrumented-$VER.jar.sha512")"
+          ACTUAL_SHA="$(sha512sum "$DEST/android-all-instrumented-$VER.jar" | awk '{print $1}')"
+          if [ "$EXPECTED_SHA" != "$ACTUAL_SHA" ]; then
+            echo "SHA-512 mismatch for Robolectric SDK 36 JAR! Expected $EXPECTED_SHA, got $ACTUAL_SHA"
+            exit 1
+          fi
+          echo "Verified Robolectric SDK 36 JAR checksum OK."
+
       - name: Generate CI debug keystore if missing
         run: |
           if [ ! -f debug.keystore ]; then
@@ -56,8 +87,12 @@ jobs:
             echo "No publicstore/google-services.json present; :publicstore will use read-only HTTPS REST fallback."
           fi
 
-      - name: Run unit & Robolectric tests across all modules
-        run: ./gradlew :core:testDebugUnitTest :app:testDebugUnitTest :publicstore:testDebugUnitTest
+      - name: Run unit & Robolectric tests sequentially
+        run: |
+          ROBO_DIR="$HOME/.m2/repository/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7"
+          ./gradlew :core:testDebugUnitTest --no-parallel
+          ./gradlew :app:testDebugUnitTest --no-parallel -Drobolectric.offline=true -Drobolectric.dependency.dir="$ROBO_DIR"
+          ./gradlew :publicstore:testDebugUnitTest --no-parallel -Drobolectric.offline=true -Drobolectric.dependency.dir="$ROBO_DIR"
 
       - name: Build DARK MASK AI Admin APK (:app)
         run: ./gradlew :app:assembleDebug
