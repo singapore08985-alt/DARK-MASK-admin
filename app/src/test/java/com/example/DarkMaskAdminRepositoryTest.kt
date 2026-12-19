@@ -283,4 +283,53 @@ class DarkMaskAdminRepositoryTest {
     assertFalse(StoreValidators.isValidRequiredHttpsUrl("data:text/html,<script>"))
     assertFalse(StoreValidators.isValidRequiredHttpsUrl("file:///sdcard/app.apk"))
   }
+
+  @Test
+  fun `sksefa app publish price edit and public sync preserve existing live fields`() = runTest {
+    val (repo, auth, db) = createRepo()
+    auth.uid = DarkMaskConstants.AUTHORIZED_ADMIN_UID
+
+    val sksefa = StoreApp(
+        id = "app-mxuv5yos-tgn4e7",
+        name = "Sksefa",
+        logoUrl = "https://i.ibb.co/ymSW2w5C/file-00000000683c820baa440762e5eb2a59.png",
+        description = "Welcome to Sksefa!",
+        shortDescription = "Sksefa is a simple and easy-to-use Android utility app.",
+        version = "1.0.0",
+        category = "Tools",
+        apkDownloadUrl = "https://www.mediafire.com/file/8lmvencb9g0ds1u/DARK-MYRAA-ANDROID-APK+(1)+(6).zip/file",
+        developerName = "Infotech Success",
+        featured = true,
+        rating = 4.5,
+        ratingCount = 1,
+        screenshots = listOf("https://i.ibb.co/wXSgvRX/Screenshot-20261219-231905.jpg")
+    )
+
+    val pubRes = repo.publishApp(sksefa)
+    assertTrue(pubRes.isSuccess)
+    val publishedUpdate = db.appliedUpdates.last()
+    val publishedPayload = publishedUpdate["publishedApps/app-mxuv5yos-tgn4e7"] as Map<*, *>
+    assertEquals("Sksefa", publishedPayload["title"])
+    assertEquals("Sksefa", publishedPayload["name"])
+    assertEquals(true, publishedPayload["published"])
+    assertEquals(DarkMaskConstants.AUTHORIZED_ADMIN_UID, publishedPayload["updatedByUid"])
+    assertNotNull(publishedUpdate["featuredApps/app-mxuv5yos-tgn4e7"])
+
+    val pricedRes = repo.updatePricing(
+        app = pubRes.getOrThrow(),
+        isPaid = true,
+        price = 199.0,
+        discountPrice = 99.0,
+        purchaseAvailable = true,
+        plans = StoreValidators.presetPlans(day1Price = 19.0, day7Price = 69.0, day30Price = 199.0)
+    )
+    assertTrue(pricedRes.isSuccess)
+    val pricedUpdate = db.appliedUpdates.last()
+    val syncedPayload = pricedUpdate["publishedApps/app-mxuv5yos-tgn4e7"] as Map<*, *>
+    assertEquals(199.0, syncedPayload["price"])
+    assertEquals(99.0, syncedPayload["discountPrice"])
+    assertEquals("INR", syncedPayload["currency"])
+    assertEquals("Infotech Success", syncedPayload["developerName"])
+    assertNotNull(pricedUpdate["featuredApps/app-mxuv5yos-tgn4e7"])
+  }
 }
