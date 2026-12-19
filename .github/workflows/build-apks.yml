@@ -40,14 +40,20 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Decode google-services.json (optional secret)
+      - name: Decode google-services.json (optional secrets)
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          PUBLIC_GOOGLE_SERVICES_JSON: ${{ secrets.PUBLIC_GOOGLE_SERVICES_JSON }}
         run: |
           if [ -n "$GOOGLE_SERVICES_JSON" ]; then
             printf '%s' "$GOOGLE_SERVICES_JSON" | base64 --decode > app/google-services.json
           else
-            echo "No GOOGLE_SERVICES_JSON secret configured; building with MissingGoogleServicesStrategy.WARN."
+            echo "No GOOGLE_SERVICES_JSON secret configured; building :app with MissingGoogleServicesStrategy.WARN."
+          fi
+          if [ -n "$PUBLIC_GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$PUBLIC_GOOGLE_SERVICES_JSON" | base64 --decode > publicstore/google-services.json
+          else
+            echo "No PUBLIC_GOOGLE_SERVICES_JSON secret configured; :publicstore will use read-only HTTPS REST fallback."
           fi
 
       - name: Run unit & Robolectric tests across all modules

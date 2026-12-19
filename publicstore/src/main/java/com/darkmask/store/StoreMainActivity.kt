@@ -87,7 +87,7 @@ class StoreMainActivity : ComponentActivity() {
     )
     val vm = ViewModelProvider(
         this,
-        PublicStoreViewModel.Factory(PublicStoreRepository())
+        PublicStoreViewModel.Factory(PublicStoreRepository(FirebasePublicDataSource(applicationContext)))
     )[PublicStoreViewModel::class.java]
 
     setContent {

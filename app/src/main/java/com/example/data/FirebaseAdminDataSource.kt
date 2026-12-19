@@ -89,15 +89,30 @@ class FirebaseAdminDatabaseClient(private val context: Context) : AdminDatabaseC
     }.getOrNull()
   }
 
+  private fun configuredProjectMismatch(): String? {
+    return runCatching {
+      val app = FirebaseApp.getApps(context).firstOrNull() ?: return null
+      val actualId = app.options.projectId
+      if (!actualId.isNullOrBlank() && actualId != DarkMaskConstants.FIREBASE_PROJECT_ID) {
+        "google-services.json points to '$actualId' instead of '${DarkMaskConstants.FIREBASE_PROJECT_ID}'."
+      } else {
+        null
+      }
+    }.getOrNull()
+  }
+
   override val isConfigured: Boolean
-    get() = databaseOrNull() != null
+    get() = databaseOrNull() != null && configuredProjectMismatch() == null
 
   override fun observeSnapshot(): Flow<Result<AdminDatabaseSnapshot>> {
+    configuredProjectMismatch()?.let { mismatch ->
+      return flowOf(Result.failure(IllegalStateException(mismatch)))
+    }
     val database = databaseOrNull()
         ?: return flowOf(
             Result.failure(
                 IllegalStateException(
-                    "Firebase is not configured yet. Add google-services.json for project ${DarkMaskConstants.FIREBASE_PROJECT_ID}."
+                    "Missing app/google-services.json for project ${DarkMaskConstants.FIREBASE_PROJECT_ID} (package: com.aistudio.darkmask.admwxq)."
                 )
             )
         )

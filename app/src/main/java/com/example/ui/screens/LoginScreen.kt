@@ -233,7 +233,7 @@ private fun LoginPortalCard(
                 color = AmberGlow
             )
             Text(
-                text = "Place google-services.json for project ${DarkMaskConstants.FIREBASE_PROJECT_ID} inside app/ and deploy database.rules.json to enable live sign-in.",
+                text = "Download google-services.json from Firebase Console (${DarkMaskConstants.FIREBASE_PROJECT_ID}) for package com.aistudio.darkmask.admwxq and upload it to app/google-services.json. Also deploy database.rules.json to enable public read on storeSettings & featuredApps.",
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary
             )

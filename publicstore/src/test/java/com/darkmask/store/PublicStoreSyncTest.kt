@@ -51,4 +51,67 @@ class PublicStoreSyncTest {
     assertEquals("AI Writer", payload.featuredApps.first().name)
     assertTrue(payload.categories.all { it.enabled })
   }
+
+  @Test
+  fun `parses existing live dark-mask-ai-r publishedApps and categories schema accurately`() {
+    val livePublishedJson = """
+      {
+        "app-mxuv5yos-tgn4e7": {
+          "category": "Tools",
+          "createdAt": 1797711758812,
+          "developerName": "Infotech Success",
+          "downloadUrl": "https://www.mediafire.com/file/8lmvencb9g0ds1u/DARK-MYRAA-ANDROID-APK+(1)+(6).zip/file",
+          "downloads": 0,
+          "featured": true,
+          "fileSize": "—",
+          "fullDescription": "Welcome to Sksefa!",
+          "iconUrl": "https://i.ibb.co/ymSW2w5C/file-00000000683c820baa440762e5eb2a59.png",
+          "price": "Free",
+          "published": true,
+          "rating": 4.5,
+          "ratingCount": 1,
+          "screenshots": ["https://i.ibb.co/wXSgvRX/Screenshot-20261219-231905.jpg"],
+          "shortDescription": "Sksefa is a simple and easy-to-use Android utility app.",
+          "title": "Sksefa",
+          "updatedAt": 1797712117605,
+          "updatedByUid": "N5ey5hz8abSKpLmhqGWFAeTwika2",
+          "version": "1.0.0"
+        }
+      }
+    """.trimIndent()
+
+    val liveCategoriesJson = """
+      {
+        "cat-ai": {"createdAt": 1730000002000, "id": "cat-ai", "isDefault": true, "name": "AI Apps", "slug": "ai-apps"},
+        "cat-vpn": {"createdAt": 1730000004000, "id": "cat-vpn", "isDefault": true, "name": "VPN", "slug": "vpn"}
+      }
+    """.trimIndent()
+
+    val apps = RtdbJsonParser.parseAppsMap(livePublishedJson)
+    assertEquals(1, apps.size)
+    val sksefa = apps.first()
+    assertEquals("app-mxuv5yos-tgn4e7", sksefa.id)
+    assertEquals("Sksefa", sksefa.name)
+    assertEquals("Tools", sksefa.category)
+    assertTrue(sksefa.isPublished)
+    assertTrue(sksefa.featured)
+    assertEquals("Infotech Success", sksefa.developerName)
+    assertTrue(sksefa.apkDownloadUrl.startsWith("https://"))
+    assertTrue(sksefa.logoUrl.startsWith("https://"))
+
+    // Verify dual-schema write map preserves both existing website & admin fields
+    val serialized = sksefa.toMap()
+    assertEquals("Sksefa", serialized["title"])
+    assertEquals("Sksefa", serialized["name"])
+    assertEquals(true, serialized["published"])
+    assertEquals("published", serialized["publishStatus"])
+    assertEquals(sksefa.apkDownloadUrl, serialized["downloadUrl"])
+    assertEquals(sksefa.apkDownloadUrl, serialized["apkDownloadUrl"])
+
+    val categories = RtdbJsonParser.parseCategoriesMap(liveCategoriesJson)
+    assertEquals(2, categories.size)
+    assertTrue(categories.all { it.enabled })
+    assertEquals("ai", categories.first { it.id == "cat-ai" }.icon)
+    assertEquals("security", categories.first { it.id == "cat-vpn" }.icon)
+  }
 }

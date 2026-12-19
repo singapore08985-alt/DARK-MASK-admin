@@ -82,7 +82,8 @@ class AdminRepository(
         id = appId,
         publishStatus = DarkMaskConstants.PUBLISH_STATUS_DRAFT,
         currency = DarkMaskConstants.CURRENCY_CODE,
-        updatedAt = clock()
+        updatedAt = clock(),
+        updatedByUid = uid
     )
     val validationError = StoreValidators.validateAppForSave(app, requireDownloadUrl = false)
     if (validationError != null) return Result.failure(IllegalArgumentException(validationError))
@@ -105,7 +106,8 @@ class AdminRepository(
         id = appId,
         publishStatus = DarkMaskConstants.PUBLISH_STATUS_PUBLISHED,
         currency = DarkMaskConstants.CURRENCY_CODE,
-        updatedAt = clock()
+        updatedAt = clock(),
+        updatedByUid = uid
     )
     val validationError = StoreValidators.validateAppForSave(app, requireDownloadUrl = true)
     if (validationError != null) return Result.failure(IllegalArgumentException(validationError))

@@ -7,46 +7,36 @@
       ".read": true,
       ".write": "auth != null && auth.uid === 'N5ey5hz8abSKpLmhqGWFAeTwika2'",
       "$appId": {
-        ".validate": "newData.hasChildren(['id', 'name', 'version', 'category', 'publishStatus']) && newData.child('publishStatus').val() === 'published' && (!newData.child('apkDownloadUrl').exists() || newData.child('apkDownloadUrl').val() === '' || newData.child('apkDownloadUrl').val().matches(/^https:\\/\\/.+/)) && (!newData.child('logoUrl').exists() || newData.child('logoUrl').val() === '' || newData.child('logoUrl').val().matches(/^https:\\/\\/.+/)) && (!newData.child('price').exists() || newData.child('price').val() >= 0) && (!newData.child('discountPrice').exists() || newData.child('discountPrice').val() >= 0)"
+        ".validate": "(newData.hasChild('title') || newData.hasChild('name')) && (!newData.child('downloadUrl').exists() || newData.child('downloadUrl').val() === '' || newData.child('downloadUrl').val().matches(/^https:\\/\\/.+/)) && (!newData.child('apkDownloadUrl').exists() || newData.child('apkDownloadUrl').val() === '' || newData.child('apkDownloadUrl').val().matches(/^https:\\/\\/.+/)) && (!newData.child('iconUrl').exists() || newData.child('iconUrl').val() === '' || newData.child('iconUrl').val().matches(/^https:\\/\\/.+/)) && (!newData.child('logoUrl').exists() || newData.child('logoUrl').val() === '' || newData.child('logoUrl').val().matches(/^https:\\/\\/.+/))"
       }
     },
 
     "featuredApps": {
       ".read": true,
-      ".write": "auth != null && auth.uid === 'N5ey5hz8abSKpLmhqGWFAeTwika2'",
-      "$appId": {
-        ".validate": "newData.hasChildren(['id', 'name', 'featured']) && newData.child('featured').val() === true"
-      }
+      ".write": "auth != null && auth.uid === 'N5ey5hz8abSKpLmhqGWFAeTwika2'"
     },
 
     "categories": {
       ".read": true,
       ".write": "auth != null && auth.uid === 'N5ey5hz8abSKpLmhqGWFAeTwika2'",
       "$categoryId": {
-        ".validate": "newData.hasChildren(['id', 'name', 'icon', 'enabled']) && newData.child('name').isString() && newData.child('name').val().length > 0"
+        ".validate": "newData.hasChild('name') && newData.child('name').isString() && newData.child('name').val().length > 0"
       }
     },
 
     "storeSettings": {
       ".read": true,
-      ".write": "auth != null && auth.uid === 'N5ey5hz8abSKpLmhqGWFAeTwika2'",
-      ".validate": "newData.hasChildren(['storeName', 'storeOpen', 'maintenanceMode', 'downloadsEnabled'])"
+      ".write": "auth != null && auth.uid === 'N5ey5hz8abSKpLmhqGWFAeTwika2'"
     },
 
     "draftApps": {
       ".read": "auth != null && auth.uid === 'N5ey5hz8abSKpLmhqGWFAeTwika2'",
-      ".write": "auth != null && auth.uid === 'N5ey5hz8abSKpLmhqGWFAeTwika2'",
-      "$appId": {
-        ".validate": "newData.hasChildren(['id', 'name']) && (!newData.child('price').exists() || newData.child('price').val() >= 0)"
-      }
+      ".write": "auth != null && auth.uid === 'N5ey5hz8abSKpLmhqGWFAeTwika2'"
     },
 
     "recentChanges": {
       ".read": "auth != null && auth.uid === 'N5ey5hz8abSKpLmhqGWFAeTwika2'",
-      ".write": "auth != null && auth.uid === 'N5ey5hz8abSKpLmhqGWFAeTwika2'",
-      "$changeId": {
-        ".validate": "newData.hasChildren(['id', 'action', 'target', 'timestamp'])"
-      }
+      ".write": "auth != null && auth.uid === 'N5ey5hz8abSKpLmhqGWFAeTwika2'"
     }
   }
 }
