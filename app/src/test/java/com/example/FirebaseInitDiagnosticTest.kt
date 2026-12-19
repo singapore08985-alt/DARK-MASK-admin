@@ -64,4 +64,18 @@ class FirebaseInitDiagnosticTest {
     assertTrue("FirebaseAdminAuthClient.isConfigured was FALSE!", authClient.isConfigured)
     assertTrue("FirebaseAdminDatabaseClient.isConfigured was FALSE!", dbClient.isConfigured)
   }
+
+  @Test
+  fun `admin repository reports firebase configured with genuine google-services resources`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val resIdProject = context.resources.getIdentifier("project_id", "string", context.packageName)
+    assumeTrue("app/google-services.json not present in this build environment", resIdProject != 0)
+
+    val authClient = FirebaseAdminAuthClient(context)
+    val dbClient = FirebaseAdminDatabaseClient(context)
+    val repo = com.example.data.AdminRepository(authClient, dbClient)
+    assertTrue("AdminRepository.isFirebaseConfigured MUST be true when google-services.json is bundled!", repo.isFirebaseConfigured)
+    val vm = com.example.ui.AdminViewModel(repo)
+    assertTrue("AdminViewModel.uiState.isFirebaseConfigured MUST be true!", vm.uiState.value.isFirebaseConfigured)
+  }
 }

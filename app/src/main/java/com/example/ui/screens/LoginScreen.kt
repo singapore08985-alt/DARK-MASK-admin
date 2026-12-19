@@ -65,6 +65,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.darkmask.core.DarkMaskConstants
+import com.example.BuildConfig
 import com.example.R
 import com.example.ui.AdminSessionState
 import com.example.ui.components.CyberAtmosphereBackground
@@ -75,6 +76,7 @@ import com.example.ui.theme.AmberGlow
 import com.example.ui.theme.CrimsonGlow
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.ElectricBlueSoft
+import com.example.ui.theme.EmeraldGlow
 import com.example.ui.theme.GlassBorderSubtle
 import com.example.ui.theme.NeonPurple
 import com.example.ui.theme.ObsidianSurface
@@ -88,7 +90,8 @@ fun AdminAuthScreen(
     isFirebaseConfigured: Boolean,
     authError: String?,
     onSignIn: (String, String) -> Unit,
-    onDismissAccessDenied: () -> Unit
+    onDismissAccessDenied: () -> Unit,
+    firebaseConfigError: String? = null
 ) {
   CyberAtmosphereBackground {
     Box(
@@ -120,6 +123,7 @@ fun AdminAuthScreen(
             LoginPortalCard(
                 isAuthenticating = session is AdminSessionState.Authenticating,
                 isFirebaseConfigured = isFirebaseConfigured,
+                firebaseConfigError = firebaseConfigError,
                 authError = authError,
                 onSignIn = onSignIn
             )
@@ -134,6 +138,7 @@ fun AdminAuthScreen(
 private fun LoginPortalCard(
     isAuthenticating: Boolean,
     isFirebaseConfigured: Boolean,
+    firebaseConfigError: String?,
     authError: String?,
     onSignIn: (String, String) -> Unit
 ) {
@@ -233,12 +238,21 @@ private fun LoginPortalCard(
                 color = AmberGlow
             )
             Text(
-                text = "Download google-services.json from Firebase Console (${DarkMaskConstants.FIREBASE_PROJECT_ID}) for package com.aistudio.darkmask.admwxq and upload it to app/google-services.json. Also deploy database.rules.json to enable public read on storeSettings & featuredApps.",
+                text = firebaseConfigError?.takeIf { it.isNotBlank() }
+                    ?: "Download google-services.json from Firebase Console (${DarkMaskConstants.FIREBASE_PROJECT_ID}) for package com.aistudio.darkmask.admwxq and upload it to app/google-services.json.",
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary
             )
           }
         }
+      } else {
+        Spacer(Modifier.height(14.dp))
+        NeonBadge(
+            text = "Firebase Connected • ${DarkMaskConstants.FIREBASE_PROJECT_ID}",
+            color = EmeraldGlow,
+            dot = true,
+            modifier = Modifier.testTag("firebase_connected_badge")
+        )
       }
 
       Spacer(Modifier.height(18.dp))
@@ -367,7 +381,7 @@ private fun LoginPortalCard(
             color = TextMuted
         )
         Text(
-            text = "SPARK PLAN ONLY",
+            text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) • SPARK",
             style = MaterialTheme.typography.labelSmall,
             color = ElectricBlueSoft
         )

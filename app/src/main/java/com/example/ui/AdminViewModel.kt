@@ -36,6 +36,7 @@ sealed interface AdminSessionState {
 data class AdminUiState(
     val session: AdminSessionState = AdminSessionState.SignedOut,
     val isFirebaseConfigured: Boolean = true,
+    val firebaseConfigError: String? = null,
     val authError: String? = null,
     val snapshot: AdminDatabaseSnapshot = AdminDatabaseSnapshot(),
     val metrics: DashboardMetrics = DashboardMetrics(),
@@ -51,7 +52,10 @@ class AdminViewModel(
 ) : ViewModel() {
 
   private val _uiState = MutableStateFlow(
-      AdminUiState(isFirebaseConfigured = repository.isFirebaseConfigured)
+      AdminUiState(
+          isFirebaseConfigured = repository.isFirebaseConfigured,
+          firebaseConfigError = repository.firebaseConfigError
+      )
   )
   val uiState: StateFlow<AdminUiState> = _uiState.asStateFlow()
 
@@ -63,7 +67,8 @@ class AdminViewModel(
       _uiState.update {
         it.copy(
             session = AdminSessionState.Authorized(existing.email, existing.uid),
-            isFirebaseConfigured = repository.isFirebaseConfigured
+            isFirebaseConfigured = repository.isFirebaseConfigured,
+            firebaseConfigError = repository.firebaseConfigError
         )
       }
       startRealtimeSync()
@@ -102,7 +107,9 @@ class AdminViewModel(
             it.copy(
                 session = AdminSessionState.SignedOut,
                 isFirebaseConfigured = false,
-                authError = "Firebase config missing. Add app/google-services.json for dark-mask-ai-r."
+                firebaseConfigError = repository.firebaseConfigError,
+                authError = repository.firebaseConfigError
+                    ?: "Firebase config missing. Add app/google-services.json for dark-mask-ai-r."
             )
           }
         }
@@ -121,7 +128,8 @@ class AdminViewModel(
     _uiState.update {
       AdminUiState(
           session = AdminSessionState.SignedOut,
-          isFirebaseConfigured = repository.isFirebaseConfigured
+          isFirebaseConfigured = repository.isFirebaseConfigured,
+          firebaseConfigError = repository.firebaseConfigError
       )
     }
   }

@@ -73,18 +73,33 @@ object DarkMaskFirebaseInitializer {
 
 class FirebaseAdminAuthClient(private val context: Context) : AdminAuthClient {
 
+  @Volatile
+  private var lastAuthError: String? = null
+
   private fun authOrNull(): FirebaseAuth? {
-    val app = DarkMaskFirebaseInitializer.ensureInitialized(context) ?: return null
+    val app = DarkMaskFirebaseInitializer.ensureInitialized(context) ?: run {
+      lastAuthError = DarkMaskFirebaseInitializer.lastInitError
+      return null
+    }
     return try {
-      FirebaseAuth.getInstance(app)
+      val auth = FirebaseAuth.getInstance(app)
+      lastAuthError = null
+      auth
     } catch (t: Throwable) {
-      Log.e(TAG, "FirebaseAuth.getInstance failed", t)
+      lastAuthError = "FirebaseAuth init error: ${t.javaClass.simpleName}: ${t.localizedMessage}"
+      Log.e(TAG, lastAuthError!!, t)
       null
     }
   }
 
   override val isConfigured: Boolean
     get() = authOrNull() != null
+
+  override val configurationError: String?
+    get() {
+      authOrNull()
+      return lastAuthError ?: DarkMaskFirebaseInitializer.lastInitError
+    }
 
   override fun currentUserUid(): String? = authOrNull()?.currentUser?.uid
 
@@ -126,18 +141,29 @@ class FirebaseAdminAuthClient(private val context: Context) : AdminAuthClient {
 
 class FirebaseAdminDatabaseClient(private val context: Context) : AdminDatabaseClient {
 
+  @Volatile
+  private var lastDbError: String? = null
+
   private fun databaseOrNull(): FirebaseDatabase? {
-    val app = DarkMaskFirebaseInitializer.ensureInitialized(context) ?: return null
+    val app = DarkMaskFirebaseInitializer.ensureInitialized(context) ?: run {
+      lastDbError = DarkMaskFirebaseInitializer.lastInitError
+      return null
+    }
     val url = app.options.databaseUrl?.takeIf { it.isNotBlank() }
         ?: DarkMaskConstants.FIREBASE_DATABASE_URL.trimEnd('/')
     return try {
-      FirebaseDatabase.getInstance(app, url)
+      val db = FirebaseDatabase.getInstance(app, url)
+      lastDbError = null
+      db
     } catch (t: Throwable) {
       Log.e(TAG, "FirebaseDatabase.getInstance($url) failed", t)
       try {
-        FirebaseDatabase.getInstance(app)
+        val dbFallback = FirebaseDatabase.getInstance(app)
+        lastDbError = null
+        dbFallback
       } catch (t2: Throwable) {
-        Log.e(TAG, "FirebaseDatabase.getInstance(app) fallback failed", t2)
+        lastDbError = "FirebaseDatabase init error: ${t2.javaClass.simpleName}: ${t2.localizedMessage}"
+        Log.e(TAG, lastDbError!!, t2)
         null
       }
     }
@@ -155,6 +181,13 @@ class FirebaseAdminDatabaseClient(private val context: Context) : AdminDatabaseC
 
   override val isConfigured: Boolean
     get() = databaseOrNull() != null && configuredProjectMismatch() == null
+
+  override val configurationError: String?
+    get() {
+      configuredProjectMismatch()?.let { return it }
+      databaseOrNull()
+      return lastDbError ?: DarkMaskFirebaseInitializer.lastInitError
+    }
 
   override fun observeSnapshot(): Flow<Result<AdminDatabaseSnapshot>> {
     configuredProjectMismatch()?.let { mismatch ->

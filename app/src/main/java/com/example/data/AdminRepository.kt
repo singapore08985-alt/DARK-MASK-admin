@@ -29,6 +29,9 @@ class AdminRepository(
   val isFirebaseConfigured: Boolean
     get() = authClient.isConfigured && dbClient.isConfigured
 
+  val firebaseConfigError: String?
+    get() = if (isFirebaseConfigured) null else authClient.configurationError ?: dbClient.configurationError
+
   fun getAuthorizedSession(): AuthResult.Authorized? {
     val uid = authClient.currentUserUid() ?: return null
     return if (StoreValidators.isAuthorizedAdmin(uid)) {

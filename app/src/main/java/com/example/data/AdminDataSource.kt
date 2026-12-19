@@ -24,6 +24,7 @@ data class AdminDatabaseSnapshot(
 
 interface AdminAuthClient {
   val isConfigured: Boolean
+  val configurationError: String? get() = null
   fun currentUserUid(): String?
   fun currentUserEmail(): String?
   suspend fun signInWithEmailPassword(email: String, password: String): AuthResult
@@ -32,6 +33,7 @@ interface AdminAuthClient {
 
 interface AdminDatabaseClient {
   val isConfigured: Boolean
+  val configurationError: String? get() = null
   fun observeSnapshot(): Flow<Result<AdminDatabaseSnapshot>>
   suspend fun applyMultiPathUpdate(updates: Map<String, Any?>): Result<Unit>
 }

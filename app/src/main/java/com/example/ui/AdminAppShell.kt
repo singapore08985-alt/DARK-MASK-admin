@@ -100,6 +100,7 @@ fun DarkMaskAdminApp(viewModel: AdminViewModel) {
       AdminAuthScreen(
           session = session,
           isFirebaseConfigured = state.isFirebaseConfigured,
+          firebaseConfigError = state.firebaseConfigError,
           authError = state.authError,
           onSignIn = viewModel::signIn,
           onDismissAccessDenied = viewModel::dismissAccessDenied
