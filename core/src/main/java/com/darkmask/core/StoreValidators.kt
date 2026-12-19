@@ -46,7 +46,7 @@ object StoreValidators {
 
   fun formatInr(amount: Double): String {
     if (amount <= 0.0) return "Free"
-    val locale = Locale("en", "IN")
+    val locale = Locale.forLanguageTag("en-IN")
     val formatter = NumberFormat.getNumberInstance(locale)
     val isWhole = amount % 1.0 == 0.0
     formatter.minimumFractionDigits = if (isWhole) 0 else 2
