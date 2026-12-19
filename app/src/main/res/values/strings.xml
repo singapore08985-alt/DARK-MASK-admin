@@ -1,0 +1,24 @@
+<resources>
+    <string name="app_name">DARK MASK AI Admin</string>
+    <string name="admin_brand_title">DARK MASK AI</string>
+    <string name="admin_brand_subtitle">OWNER ADMIN CONSOLE</string>
+    <string name="store_default_name">Infotech Success App Store</string>
+    <string name="login_title">Admin Access</string>
+    <string name="login_subtitle">Authorized owner credentials required. No public registration or guest access.</string>
+    <string name="email_label">Admin Email</string>
+    <string name="password_label">Password</string>
+    <string name="sign_in_button">Sign In Securely</string>
+    <string name="sign_out_button">Sign Out</string>
+    <string name="access_denied_title">Access Denied</string>
+    <string name="access_denied_message">This account is not authorized to access the DARK MASK AI Admin console. Firebase Security Rules restrict all administrative actions to the owner UID.</string>
+    <string name="nav_dashboard">Dashboard</string>
+    <string name="nav_apps">Apps</string>
+    <string name="nav_pricing">Pricing</string>
+    <string name="nav_categories">Categories</string>
+    <string name="nav_store">Store</string>
+    <string name="empty_apps_title">No apps available</string>
+    <string name="empty_apps_hint">Tap the + button to create your first app draft or publish directly to the store.</string>
+    <string name="empty_categories_title">No categories yet</string>
+    <string name="empty_categories_hint">Add categories like Tools, AI, Productivity, or Utilities to organize the App Store.</string>
+    <string name="empty_recent_changes">No recent changes recorded yet.</string>
+</resources>

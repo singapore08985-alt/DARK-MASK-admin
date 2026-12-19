@@ -1,0 +1,51 @@
+name: Build DARK MASK AI APKs
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Decode google-services.json (optional secret)
+        if: env.GOOGLE_SERVICES_JSON != ''
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: echo "$GOOGLE_SERVICES_JSON" | base64 --decode > app/google-services.json
+
+      - name: Run unit & Robolectric tests across all modules
+        run: ./gradlew :core:testDebugUnitTest :app:testDebugUnitTest :publicstore:testDebugUnitTest
+
+      - name: Build DARK MASK AI Admin APK (:app)
+        run: ./gradlew :app:assembleDebug
+
+      - name: Build DARK MASK AI Public App Store APK (:publicstore)
+        run: ./gradlew :publicstore:assembleDebug
+
+      - name: Upload Admin APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dark-mask-ai-admin-apk
+          path: app/build/outputs/apk/debug/*.apk
+
+      - name: Upload Public App Store APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dark-mask-ai-public-store-apk
+          path: publicstore/build/outputs/apk/debug/*.apk

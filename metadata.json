@@ -1,0 +1,6 @@
+{
+  "name": "DARK MASK AI Admin",
+  "description": "Separate Owner Admin APK and Public App Store APK for managing DARK MASK AI – Infotech Success App Store via Firebase Authentication and Realtime Database.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

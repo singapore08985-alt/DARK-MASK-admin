@@ -1,0 +1,52 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+
+    "publishedApps": {
+      ".read": true,
+      ".write": "auth != null && auth.uid === 'N5ey5hz8abSKpLmhqGWFAeTwika2'",
+      "$appId": {
+        ".validate": "newData.hasChildren(['id', 'name', 'version', 'category', 'publishStatus']) && newData.child('publishStatus').val() === 'published' && (!newData.child('apkDownloadUrl').exists() || newData.child('apkDownloadUrl').val() === '' || newData.child('apkDownloadUrl').val().matches(/^https:\\/\\/.+/)) && (!newData.child('logoUrl').exists() || newData.child('logoUrl').val() === '' || newData.child('logoUrl').val().matches(/^https:\\/\\/.+/)) && (!newData.child('price').exists() || newData.child('price').val() >= 0) && (!newData.child('discountPrice').exists() || newData.child('discountPrice').val() >= 0)"
+      }
+    },
+
+    "featuredApps": {
+      ".read": true,
+      ".write": "auth != null && auth.uid === 'N5ey5hz8abSKpLmhqGWFAeTwika2'",
+      "$appId": {
+        ".validate": "newData.hasChildren(['id', 'name', 'featured']) && newData.child('featured').val() === true"
+      }
+    },
+
+    "categories": {
+      ".read": true,
+      ".write": "auth != null && auth.uid === 'N5ey5hz8abSKpLmhqGWFAeTwika2'",
+      "$categoryId": {
+        ".validate": "newData.hasChildren(['id', 'name', 'icon', 'enabled']) && newData.child('name').isString() && newData.child('name').val().length > 0"
+      }
+    },
+
+    "storeSettings": {
+      ".read": true,
+      ".write": "auth != null && auth.uid === 'N5ey5hz8abSKpLmhqGWFAeTwika2'",
+      ".validate": "newData.hasChildren(['storeName', 'storeOpen', 'maintenanceMode', 'downloadsEnabled'])"
+    },
+
+    "draftApps": {
+      ".read": "auth != null && auth.uid === 'N5ey5hz8abSKpLmhqGWFAeTwika2'",
+      ".write": "auth != null && auth.uid === 'N5ey5hz8abSKpLmhqGWFAeTwika2'",
+      "$appId": {
+        ".validate": "newData.hasChildren(['id', 'name']) && (!newData.child('price').exists() || newData.child('price').val() >= 0)"
+      }
+    },
+
+    "recentChanges": {
+      ".read": "auth != null && auth.uid === 'N5ey5hz8abSKpLmhqGWFAeTwika2'",
+      ".write": "auth != null && auth.uid === 'N5ey5hz8abSKpLmhqGWFAeTwika2'",
+      "$changeId": {
+        ".validate": "newData.hasChildren(['id', 'action', 'target', 'timestamp'])"
+      }
+    }
+  }
+}

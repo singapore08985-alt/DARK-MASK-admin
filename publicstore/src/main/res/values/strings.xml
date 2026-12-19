@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">DARK MASK AI</string>
+    <string name="store_empty_message">No apps available</string>
+    <string name="store_empty_hint">Published apps from Infotech Success App Store will appear here automatically.</string>
+</resources>
