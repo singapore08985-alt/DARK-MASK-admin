@@ -49,4 +49,7 @@ interface AdminDatabaseClient {
   suspend fun applyMultiPathUpdate(updates: Map<String, Any?>): Result<Unit>
   suspend fun fetchSystemConfig(): Result<MainAiSystemConfig> =
       Result.success(MainAiSystemConfig())
+  fun serverTimestampValue(): Any = System.currentTimeMillis()
+  suspend fun fetchProtectedDownloadUrl(appId: String): Result<String?> =
+      Result.success(null)
 }

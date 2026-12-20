@@ -80,6 +80,15 @@ data class PaymentRequest(
   /** Canonical alias matching /paymentRequests/{requestId}/activationAt. */
   val activationAt: Long get() = activatedAt
 
+  /** Canonical alias matching /paymentRequests/{requestId}/screenshotDataUrl. */
+  val screenshotDataUrl: String get() = screenshotUrl
+
+  /** Canonical alias matching /paymentRequests/{requestId}/utrNumber. */
+  val utrNumber: String get() = utr
+
+  /** Canonical alias matching /paymentRequests/{requestId}/amount. */
+  val amount: Double get() = amountInr
+
   fun effectiveStatus(nowMs: Long = System.currentTimeMillis()): PaymentStatus {
     return if (status == PaymentStatus.APPROVED && expiresAt > 0L && expiresAt <= nowMs) {
       PaymentStatus.EXPIRED
@@ -88,7 +97,11 @@ data class PaymentRequest(
     }
   }
 
-  /** Payload safe for an authenticated buyer creating or resubmitting a pending request. */
+  /**
+   * Payload safe for an authenticated buyer creating or resubmitting a pending request.
+   * Writes BOTH canonical (screenshotDataUrl, utrNumber, amount) and legacy (screenshotUrl,
+   * utr, amountInr) keys so Admin Panel and Store stay 100% synchronized.
+   */
   fun toUserSubmissionMap(): Map<String, Any> = linkedMapOf(
       "id" to id,
       "userId" to userId,
@@ -98,12 +111,16 @@ data class PaymentRequest(
       "planId" to planId,
       "planLabel" to planLabel.trim(),
       "durationDays" to durationDays.coerceAtLeast(1),
+      "amount" to amountInr,
       "amountInr" to amountInr,
+      "screenshotDataUrl" to screenshotUrl.trim(),
       "screenshotUrl" to screenshotUrl.trim(),
+      "utrNumber" to utr.trim(),
       "utr" to utr.trim(),
       "status" to PaymentStatus.PENDING.key,
       "currency" to DarkMaskConstants.CURRENCY_CODE,
       "requestedAt" to requestedAt,
+      "createdAt" to requestedAt,
       "reviewedAt" to 0L,
       "reviewedByUid" to "",
       "rejectionReason" to "",
@@ -122,12 +139,16 @@ data class PaymentRequest(
       "planId" to planId,
       "planLabel" to planLabel.trim(),
       "durationDays" to durationDays.coerceAtLeast(1),
+      "amount" to amountInr,
       "amountInr" to amountInr,
+      "screenshotDataUrl" to screenshotUrl.trim(),
       "screenshotUrl" to screenshotUrl.trim(),
+      "utrNumber" to utr.trim(),
       "utr" to utr.trim(),
       "status" to status.key,
       "currency" to DarkMaskConstants.CURRENCY_CODE,
       "requestedAt" to requestedAt,
+      "createdAt" to requestedAt,
       "reviewedAt" to reviewedAt,
       "reviewedByUid" to reviewedByUid,
       "rejectionReason" to rejectionReason.trim(),
@@ -138,23 +159,66 @@ data class PaymentRequest(
   )
 
   companion object {
+    private fun firstNonBlank(map: Map<*, *>, vararg keys: String): String {
+      for (key in keys) {
+        val raw = map[key]
+        val text = when (raw) {
+          is String -> raw.trim()
+          is Number -> raw.toString().trim()
+          else -> ""
+        }
+        if (text.isNotEmpty() && !text.equals("null", ignoreCase = true)) return text
+      }
+      return ""
+    }
+
     fun fromMap(fallbackId: String, map: Map<*, *>): PaymentRequest {
       val activationTs = map["activationAt"].asLong(0L)
           .takeIf { it > 0L } ?: map["activatedAt"].asLong(0L)
+      val requestedTs = map["requestedAt"].asLong(0L)
+          .takeIf { it > 0L }
+          ?: map["createdAt"].asLong(0L).takeIf { it > 0L }
+          ?: map["timestamp"].asLong(0L)
+      val parsedAmount = map["amountInr"].asDouble(0.0).takeIf { it > 0.0 }
+          ?: map["amount"].asDouble(0.0).takeIf { it > 0.0 }
+          ?: map["price"].asDouble(0.0).coerceAtLeast(0.0)
+      val parsedScreenshot = firstNonBlank(
+          map,
+          "screenshotDataUrl",
+          "screenshotUrl",
+          "paymentScreenshot",
+          "screenshot",
+          "proofDataUrl",
+          "proofUrl",
+          "receiptUrl"
+      )
+      val parsedUtr = firstNonBlank(
+          map,
+          "utrNumber",
+          "utr",
+          "transactionId",
+          "txnId",
+          "referenceId",
+          "paymentRef"
+      )
+      val parsedUserId = firstNonBlank(map, "userId", "uid", "buyerUid", "userUid")
+      val parsedAppName = firstNonBlank(map, "appName", "appTitle", "title")
+      val parsedUserEmail = firstNonBlank(map, "userEmail", "email")
+
       return PaymentRequest(
-          id = (map["id"] as? String)?.takeIf { it.isNotBlank() } ?: fallbackId,
-          userId = (map["userId"] as? String).orEmpty(),
-          userEmail = (map["userEmail"] as? String).orEmpty(),
-          appId = (map["appId"] as? String).orEmpty(),
-          appName = (map["appName"] as? String).orEmpty(),
-          planId = (map["planId"] as? String).orEmpty(),
-          planLabel = (map["planLabel"] as? String).orEmpty(),
+          id = firstNonBlank(map, "id").ifBlank { fallbackId },
+          userId = parsedUserId,
+          userEmail = parsedUserEmail,
+          appId = firstNonBlank(map, "appId"),
+          appName = parsedAppName,
+          planId = firstNonBlank(map, "planId"),
+          planLabel = firstNonBlank(map, "planLabel"),
           durationDays = map["durationDays"].asInt(30).coerceAtLeast(1),
-          amountInr = map["amountInr"].asDouble(0.0).coerceAtLeast(0.0),
-          screenshotUrl = (map["screenshotUrl"] as? String).orEmpty(),
-          utr = (map["utr"] as? String).orEmpty(),
+          amountInr = parsedAmount,
+          screenshotUrl = parsedScreenshot,
+          utr = parsedUtr,
           status = PaymentStatus.fromKey(map["status"] as? String),
-          requestedAt = map["requestedAt"].asLong(0L),
+          requestedAt = requestedTs,
           reviewedAt = map["reviewedAt"].asLong(0L),
           reviewedByUid = (map["reviewedByUid"] as? String).orEmpty(),
           rejectionReason = (map["rejectionReason"] as? String).orEmpty(),

@@ -64,11 +64,15 @@ class AdminRepository(
   fun observeDatabase(): Flow<Result<AdminDatabaseSnapshot>> = dbClient.observeSnapshot()
 
   private fun requireOwnerUid(): Result<String> {
-    val uid = authClient.currentUserUid()
-    return if (StoreValidators.isAuthorizedAdmin(uid)) {
-      Result.success(uid!!)
-    } else {
-      Result.failure(SecurityException("Access Denied: authorized owner session required."))
+    val uid = authClient.currentUserUid()?.trim()
+    return when {
+      uid.isNullOrBlank() -> Result.failure(
+          SecurityException("Admin login required. Sign in with the authorized owner account (${DarkMaskConstants.AUTHORIZED_ADMIN_UID}).")
+      )
+      !StoreValidators.isAuthorizedAdmin(uid) -> Result.failure(
+          SecurityException("Access Denied: signed-in UID ($uid) does not match authorized admin UID (${DarkMaskConstants.AUTHORIZED_ADMIN_UID}). Please sign out and log in with the owner account.")
+      )
+      else -> Result.success(uid)
     }
   }
 
@@ -373,9 +377,64 @@ class AdminRepository(
   suspend fun approvePayment(request: PaymentRequest): Result<PaymentRequest> {
     val uid = requireOwnerUid().getOrElse { return Result.failure(it) }
     if (request.id.isBlank() || request.userId.isBlank() || request.appId.isBlank()) {
-      return Result.failure(IllegalArgumentException("Invalid payment request record."))
+      return Result.failure(IllegalArgumentException("Invalid payment request record (missing requestId, userId, or appId)."))
     }
+    val protectedUrl = dbClient.fetchProtectedDownloadUrl(request.appId)
+        .getOrElse { ex ->
+          return Result.failure(
+              IllegalStateException("Cannot verify protected APK at /protectedDownloads/${request.appId}: ${ex.message}")
+          )
+        }
+    if (protectedUrl.isNullOrBlank() || !StoreValidators.isValidRequiredHttpsUrl(protectedUrl)) {
+      return Result.failure(
+          IllegalStateException(
+              "Cannot approve: protected APK download URL is missing or invalid at /protectedDownloads/${request.appId}. Edit and publish this paid app with a valid https:// APK URL first."
+          )
+      )
+    }
+
     val now = clock()
+    val serverTs = dbClient.serverTimestampValue()
+    val reqPath = "${DarkMaskConstants.NODE_PAYMENT_REQUESTS}/${request.id}"
+    val userReqPath = "${DarkMaskConstants.NODE_USER_PAYMENT_REQUESTS}/${request.userId}/${request.id}"
+    val purchasePath = "${DarkMaskConstants.NODE_USER_PURCHASES}/${request.userId}/${request.appId}"
+
+    val updates = linkedMapOf<String, Any?>(
+        // Atomic leaf updates preserve untouched fields (utrNumber, screenshotDataUrl, amount, etc.)
+        "$reqPath/status" to PaymentStatus.APPROVED.key,
+        "$reqPath/reviewedByUid" to uid,
+        "$reqPath/reviewedAt" to serverTs,
+        "$reqPath/activationAt" to serverTs,
+        "$reqPath/activatedAt" to serverTs,
+        "$reqPath/rejectionReason" to "",
+        "$reqPath/revokedAt" to 0L,
+        "$userReqPath/status" to PaymentStatus.APPROVED.key,
+        "$userReqPath/reviewedByUid" to uid,
+        "$userReqPath/reviewedAt" to serverTs,
+        "$userReqPath/activationAt" to serverTs,
+        "$userReqPath/activatedAt" to serverTs,
+        "$userReqPath/rejectionReason" to "",
+        "$userReqPath/revokedAt" to 0L,
+        "$purchasePath/appId" to request.appId,
+        "$purchasePath/appName" to request.appName.ifBlank { request.appId },
+        "$purchasePath/requestId" to request.id,
+        "$purchasePath/status" to PaymentStatus.ACTIVE.key,
+        "$purchasePath/revoked" to false,
+        "$purchasePath/accessType" to UserPurchase.ACCESS_TYPE_PERMANENT,
+        "$purchasePath/activationAt" to serverTs,
+        "$purchasePath/activatedAt" to serverTs,
+        "$purchasePath/expiresAt" to 0L,
+        "$purchasePath/updatedAt" to serverTs,
+        "$purchasePath/approvedByUid" to uid
+    )
+    if (request.planId.isNotBlank()) updates["$purchasePath/planId"] = request.planId
+    if (request.planLabel.isNotBlank()) updates["$purchasePath/planLabel"] = request.planLabel
+    if (request.amount > 0.0) {
+      updates["$purchasePath/amountInr"] = request.amount
+      updates["$purchasePath/currency"] = DarkMaskConstants.CURRENCY_CODE
+    }
+    if (request.durationDays > 0) updates["$purchasePath/durationDays"] = request.durationDays
+
     val approved = request.copy(
         status = PaymentStatus.APPROVED,
         reviewedAt = now,
@@ -385,31 +444,10 @@ class AdminRepository(
         expiresAt = 0L,
         revokedAt = 0L
     )
-    val purchase = UserPurchase(
-        appId = approved.appId,
-        appName = approved.appName,
-        planId = approved.planId,
-        planLabel = approved.planLabel.ifBlank { "Permanent Access" },
-        durationDays = approved.durationDays.coerceAtLeast(1),
-        amountInr = approved.amountInr,
-        requestId = approved.id,
-        status = PaymentStatus.ACTIVE,
-        revoked = false,
-        accessType = UserPurchase.ACCESS_TYPE_PERMANENT,
-        activatedAt = now,
-        expiresAt = 0L,
-        updatedAt = now,
-        approvedByUid = uid
-    )
-    val updates = linkedMapOf<String, Any?>(
-        "${DarkMaskConstants.NODE_PAYMENT_REQUESTS}/${approved.id}" to approved.toMap(),
-        "${DarkMaskConstants.NODE_USER_PAYMENT_REQUESTS}/${approved.userId}/${approved.id}" to approved.toMap(),
-        "${DarkMaskConstants.NODE_USER_PURCHASES}/${approved.userId}/${approved.appId}" to purchase.toMap()
-    )
     val (changePath, changeMap) = changeEntry(
         "APPROVE_PAYMENT",
         approved.appName.ifBlank { approved.appId },
-        "Approved ${StoreValidators.formatInr(approved.amountInr)} (Permanent) for ${approved.userId.take(8)}",
+        "Approved ${StoreValidators.formatInr(approved.amount)} (Permanent) for ${approved.userId.take(8)}",
         uid
     )
     updates[changePath] = changeMap
@@ -419,25 +457,42 @@ class AdminRepository(
   suspend fun rejectPayment(request: PaymentRequest, reason: String = ""): Result<PaymentRequest> {
     val uid = requireOwnerUid().getOrElse { return Result.failure(it) }
     if (request.id.isBlank() || request.userId.isBlank()) {
-      return Result.failure(IllegalArgumentException("Invalid payment request record."))
+      return Result.failure(IllegalArgumentException("Invalid payment request record (missing requestId or userId)."))
     }
     val now = clock()
+    val serverTs = dbClient.serverTimestampValue()
+    val cleanReason = reason.trim().ifBlank { "Payment could not be verified. Please check UTR and screenshot." }
+    val reqPath = "${DarkMaskConstants.NODE_PAYMENT_REQUESTS}/${request.id}"
+    val userReqPath = "${DarkMaskConstants.NODE_USER_PAYMENT_REQUESTS}/${request.userId}/${request.id}"
+
+    val updates = linkedMapOf<String, Any?>(
+        "$reqPath/status" to PaymentStatus.REJECTED.key,
+        "$reqPath/reviewedByUid" to uid,
+        "$reqPath/reviewedAt" to serverTs,
+        "$reqPath/rejectionReason" to cleanReason,
+        "$reqPath/activationAt" to 0L,
+        "$reqPath/activatedAt" to 0L,
+        "$reqPath/expiresAt" to 0L,
+        "$userReqPath/status" to PaymentStatus.REJECTED.key,
+        "$userReqPath/reviewedByUid" to uid,
+        "$userReqPath/reviewedAt" to serverTs,
+        "$userReqPath/rejectionReason" to cleanReason,
+        "$userReqPath/activationAt" to 0L,
+        "$userReqPath/activatedAt" to 0L,
+        "$userReqPath/expiresAt" to 0L
+    )
     val rejected = request.copy(
         status = PaymentStatus.REJECTED,
         reviewedAt = now,
         reviewedByUid = uid,
-        rejectionReason = reason.trim().ifBlank { "Payment could not be verified. Please check UTR and screenshot." },
+        rejectionReason = cleanReason,
         activatedAt = 0L,
         expiresAt = 0L
-    )
-    val updates = linkedMapOf<String, Any?>(
-        "${DarkMaskConstants.NODE_PAYMENT_REQUESTS}/${rejected.id}" to rejected.toMap(),
-        "${DarkMaskConstants.NODE_USER_PAYMENT_REQUESTS}/${rejected.userId}/${rejected.id}" to rejected.toMap()
     )
     val (changePath, changeMap) = changeEntry(
         "REJECT_PAYMENT",
         rejected.appName.ifBlank { rejected.appId },
-        "Rejected UTR ${rejected.utr}",
+        "Rejected UTR ${rejected.utrNumber.ifBlank { "N/A" }}",
         uid
     )
     updates[changePath] = changeMap
@@ -447,35 +502,35 @@ class AdminRepository(
   suspend fun revokeAccess(request: PaymentRequest): Result<PaymentRequest> {
     val uid = requireOwnerUid().getOrElse { return Result.failure(it) }
     if (request.id.isBlank() || request.userId.isBlank() || request.appId.isBlank()) {
-      return Result.failure(IllegalArgumentException("Invalid payment request record."))
+      return Result.failure(IllegalArgumentException("Invalid payment request record (missing requestId, userId, or appId)."))
     }
     val now = clock()
+    val serverTs = dbClient.serverTimestampValue()
+    val reqPath = "${DarkMaskConstants.NODE_PAYMENT_REQUESTS}/${request.id}"
+    val userReqPath = "${DarkMaskConstants.NODE_USER_PAYMENT_REQUESTS}/${request.userId}/${request.id}"
+    val purchasePath = "${DarkMaskConstants.NODE_USER_PURCHASES}/${request.userId}/${request.appId}"
+
+    val updates = linkedMapOf<String, Any?>(
+        "$reqPath/status" to PaymentStatus.REVOKED.key,
+        "$reqPath/reviewedByUid" to uid,
+        "$reqPath/reviewedAt" to serverTs,
+        "$reqPath/revokedAt" to serverTs,
+        "$userReqPath/status" to PaymentStatus.REVOKED.key,
+        "$userReqPath/reviewedByUid" to uid,
+        "$userReqPath/reviewedAt" to serverTs,
+        "$userReqPath/revokedAt" to serverTs,
+        "$purchasePath/appId" to request.appId,
+        "$purchasePath/status" to PaymentStatus.REVOKED.key,
+        "$purchasePath/revoked" to true,
+        "$purchasePath/expiresAt" to serverTs,
+        "$purchasePath/updatedAt" to serverTs,
+        "$purchasePath/approvedByUid" to uid
+    )
     val revoked = request.copy(
         status = PaymentStatus.REVOKED,
         reviewedAt = now,
         reviewedByUid = uid,
         revokedAt = now
-    )
-    val revokedPurchase = UserPurchase(
-        appId = revoked.appId,
-        appName = revoked.appName,
-        planId = revoked.planId,
-        planLabel = revoked.planLabel,
-        durationDays = revoked.durationDays.coerceAtLeast(1),
-        amountInr = revoked.amountInr,
-        requestId = revoked.id,
-        status = PaymentStatus.REVOKED,
-        revoked = true,
-        accessType = UserPurchase.ACCESS_TYPE_PERMANENT,
-        activatedAt = request.activatedAt,
-        expiresAt = now,
-        updatedAt = now,
-        approvedByUid = uid
-    )
-    val updates = linkedMapOf<String, Any?>(
-        "${DarkMaskConstants.NODE_PAYMENT_REQUESTS}/${revoked.id}" to revoked.toMap(),
-        "${DarkMaskConstants.NODE_USER_PAYMENT_REQUESTS}/${revoked.userId}/${revoked.id}" to revoked.toMap(),
-        "${DarkMaskConstants.NODE_USER_PURCHASES}/${revoked.userId}/${revoked.appId}" to revokedPurchase.toMap()
     )
     val (changePath, changeMap) = changeEntry(
         "REVOKE_ACCESS",

@@ -68,8 +68,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.darkmask.core.DarkMaskConstants
 import com.darkmask.core.PaymentRequest
@@ -536,48 +539,84 @@ private fun PaymentRequestsTab(
     }
   }
 
-  // Screenshot Preview Dialog
+  // Full-Screen Screenshot Preview Dialog
   previewScreenshot?.let { req ->
-    AlertDialog(
+    val utrText = req.utrNumber.ifBlank { "Not provided" }
+    Dialog(
         onDismissRequest = { previewScreenshot = null },
-        containerColor = GlassCardElevated,
-        title = {
-          Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+      Column(
+          modifier = Modifier
+              .fillMaxSize()
+              .background(ObsidianVoid.copy(alpha = 0.96f))
+              .padding(16.dp)
+              .testTag("screenshot_fullscreen_dialog"),
+          verticalArrangement = Arrangement.spacedBy(12.dp)
+      ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "UTR: $utrText",
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = TextPrimary
+            )
+            Text(
+                text = "${req.appName.ifBlank { req.appId }} • App ID: ${req.appId} • ${StoreValidators.formatInr(req.amount)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = ElectricBlueSoft,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+          }
+          IconButton(
+              onClick = { previewScreenshot = null },
+              modifier = Modifier.testTag("close_screenshot_dialog_button")
           ) {
-            Text("UTR: ${req.utr}", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-            IconButton(onClick = { previewScreenshot = null }) {
-              Icon(Icons.Rounded.Close, contentDescription = "Close", tint = TextSecondary)
-            }
-          }
-        },
-        text = {
-          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("${req.appName} • ${req.planLabel} (${StoreValidators.formatInr(req.amountInr)})", style = MaterialTheme.typography.bodySmall, color = ElectricBlueSoft)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(340.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(ObsidianSurface),
-                contentAlignment = Alignment.Center
-            ) {
-              SmartPaymentImage(
-                  imageRef = req.screenshotUrl,
-                  contentDescription = "Payment screenshot for ${req.utr}",
-                  modifier = Modifier.fillMaxSize()
-              )
-            }
-          }
-        },
-        confirmButton = {
-          TextButton(onClick = { previewScreenshot = null }) {
-            Text("Close", color = ElectricBlueSoft)
+            Icon(Icons.Rounded.Close, contentDescription = "Close screenshot", tint = TextPrimary)
           }
         }
-    )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .clip(RoundedCornerShape(16.dp))
+                .background(ObsidianSurface)
+                .border(1.dp, GlassBorderSubtle, RoundedCornerShape(16.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+          SmartPaymentImage(
+              imageRef = req.screenshotDataUrl,
+              contentDescription = "Payment screenshot for UTR $utrText",
+              missingLabel = "Proof not uploaded",
+              modifier = Modifier
+                  .fillMaxSize()
+                  .padding(8.dp)
+          )
+        }
+        Text(
+            text = "User UID: ${req.userId} • Status: ${req.effectiveStatus().label}",
+            style = MaterialTheme.typography.labelSmall,
+            color = TextMuted
+        )
+        Button(
+            onClick = { previewScreenshot = null },
+            colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue, contentColor = ObsidianVoid),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+        ) {
+          Text("Close Full Screen", fontWeight = FontWeight.Bold)
+        }
+      }
+    }
   }
 
   // Approve Dialog
@@ -588,7 +627,7 @@ private fun PaymentRequestsTab(
         title = { Text("Approve Payment?", color = TextPrimary) },
         text = {
           Text(
-              "Approve ${StoreValidators.formatInr(req.amountInr)} for ${req.appName}? This atomically marks /paymentRequests/${req.id} as approved and unlocks permanent access in /userPurchases/${req.userId}/${req.appId}.",
+              "Approve ${StoreValidators.formatInr(req.amount)} for ${req.appName.ifBlank { req.appId }} (App ID: ${req.appId})? This verifies /protectedDownloads/${req.appId}, atomically marks /paymentRequests/${req.id} as approved with server timestamp, and unlocks permanent access in /userPurchases/${req.userId}/${req.appId}.",
               color = TextSecondary
           )
         },
@@ -618,7 +657,11 @@ private fun PaymentRequestsTab(
         title = { Text("Reject Payment?", color = TextPrimary) },
         text = {
           Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("UTR ${req.utr} • ${req.appName}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            Text(
+                "UTR ${req.utrNumber.ifBlank { "Not provided" }} • ${req.appName.ifBlank { req.appId }}",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
             OutlinedTextField(
                 value = rejectReason,
                 onValueChange = { rejectReason = it },
@@ -713,10 +756,20 @@ private fun PaymentRequestCard(
               style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
               color = TextPrimary
           )
+          val planSummary = if (request.planLabel.isNotBlank()) {
+            "${request.planLabel} (${request.durationDays}d) • "
+          } else ""
           Text(
-              text = "${request.planLabel} (${request.durationDays}d) • ${StoreValidators.formatInr(request.amountInr)}",
+              text = "$planSummary${StoreValidators.formatInr(request.amount)}",
               style = MaterialTheme.typography.bodySmall,
               color = ElectricBlueSoft
+          )
+          Text(
+              text = "App ID: ${request.appId.ifBlank { "—" }}",
+              style = MaterialTheme.typography.labelSmall,
+              color = TextMuted,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
           )
         }
         NeonBadge(text = status.label, color = badgeColor, dot = true)
@@ -729,7 +782,8 @@ private fun PaymentRequestCard(
       ) {
         Box(
             modifier = Modifier
-                .size(64.dp)
+                .width(88.dp)
+                .height(76.dp)
                 .clip(RoundedCornerShape(10.dp))
                 .background(ObsidianSurface)
                 .border(1.dp, GlassBorderSubtle, RoundedCornerShape(10.dp))
@@ -737,26 +791,35 @@ private fun PaymentRequestCard(
             contentAlignment = Alignment.Center
         ) {
           SmartPaymentImage(
-              imageRef = request.screenshotUrl,
-              contentDescription = "Screenshot thumbnail",
+              imageRef = request.screenshotDataUrl,
+              contentDescription = "Payment screenshot thumbnail",
+              missingLabel = "Proof not uploaded",
+              compact = true,
               modifier = Modifier.fillMaxSize()
           )
         }
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
           Text(
-              text = "UTR: ${request.utr}",
+              text = "UTR: ${request.utrNumber.ifBlank { "Not provided" }}",
               style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold),
-              color = TextPrimary
+              color = if (request.utrNumber.isNotBlank()) TextPrimary else AmberGlow
           )
           Text(
-              text = "User: ${request.userEmail.ifBlank { request.userId }}",
+              text = "Amount: ${StoreValidators.formatInr(request.amount)}",
               style = MaterialTheme.typography.labelSmall,
-              color = TextSecondary,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis
+              color = TextSecondary
           )
+          if (request.userEmail.isNotBlank()) {
+            Text(
+                text = "User: ${request.userEmail}",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+          }
           Text(
-              text = "UID: ${request.userId}",
+              text = "UID: ${request.userId.ifBlank { "—" }}",
               style = MaterialTheme.typography.labelSmall,
               color = TextMuted,
               maxLines = 1,
@@ -868,7 +931,9 @@ internal fun SmartPaymentImage(
     imageRef: String,
     contentDescription: String,
     modifier: Modifier = Modifier,
-    fallbackResId: Int? = null
+    fallbackResId: Int? = null,
+    missingLabel: String? = null,
+    compact: Boolean = false
 ) {
   val trimmed = imageRef.trim()
   val decodedBitmap = remember(trimmed) {
@@ -886,12 +951,18 @@ internal fun SmartPaymentImage(
       )
     }
     trimmed.startsWith("https://", ignoreCase = true) -> {
-      AsyncImage(
-          model = trimmed,
-          contentDescription = contentDescription,
-          contentScale = ContentScale.Fit,
-          modifier = modifier
-      )
+      var loadFailed by remember(trimmed) { mutableStateOf(false) }
+      if (loadFailed && missingLabel != null) {
+        MissingProofPlaceholder(label = missingLabel, compact = compact, modifier = modifier)
+      } else {
+        AsyncImage(
+            model = trimmed,
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Fit,
+            onError = { loadFailed = true },
+            modifier = modifier
+        )
+      }
     }
     fallbackResId != null -> {
       Image(
@@ -901,8 +972,39 @@ internal fun SmartPaymentImage(
           modifier = modifier
       )
     }
+    missingLabel != null -> {
+      MissingProofPlaceholder(label = missingLabel, compact = compact, modifier = modifier)
+    }
     else -> {
       Icon(Icons.Rounded.Image, contentDescription = contentDescription, tint = TextMuted)
     }
+  }
+}
+
+@Composable
+private fun MissingProofPlaceholder(
+    label: String,
+    compact: Boolean,
+    modifier: Modifier = Modifier
+) {
+  Column(
+      modifier = modifier.padding(if (compact) 4.dp else 16.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.Center
+  ) {
+    Icon(
+        imageVector = Icons.Rounded.Image,
+        contentDescription = label,
+        tint = TextMuted,
+        modifier = Modifier.size(if (compact) 18.dp else 36.dp)
+    )
+    Spacer(Modifier.height(if (compact) 2.dp else 8.dp))
+    Text(
+        text = label,
+        style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodyMedium,
+        color = TextMuted,
+        textAlign = TextAlign.Center,
+        maxLines = 3
+    )
   }
 }

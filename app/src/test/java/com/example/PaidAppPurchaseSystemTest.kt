@@ -1,6 +1,9 @@
 package com.example
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -53,14 +56,20 @@ class PaidAppPurchaseSystemTest {
     override fun signOut() { uid = null }
   }
 
-  private class RecordingDb : AdminDatabaseClient {
+  private class RecordingDb(
+      private val protectedUrls: MutableMap<String, String> = mutableMapOf("paid_pro" to "https://example.com/paid_pro.apk")
+  ) : AdminDatabaseClient {
     override val isConfigured: Boolean = true
     val updatesLog = mutableListOf<Map<String, Any?>>()
+    val serverTimestampSentinel: Map<String, String> = mapOf(".sv" to "timestamp")
     override fun observeSnapshot(): Flow<Result<AdminDatabaseSnapshot>> = emptyFlow()
     override suspend fun applyMultiPathUpdate(updates: Map<String, Any?>): Result<Unit> {
       updatesLog.add(updates)
       return Result.success(Unit)
     }
+    override fun serverTimestampValue(): Any = serverTimestampSentinel
+    override suspend fun fetchProtectedDownloadUrl(appId: String): Result<String?> =
+        Result.success(protectedUrls[appId])
   }
 
   @Test
@@ -80,8 +89,15 @@ class PaidAppPurchaseSystemTest {
         screenshotUrl = "https://example.com/proof.jpg"
     )
 
-    assertTrue(repo.savePaymentSettings(PaymentSettings()).isFailure)
-    assertTrue(repo.approvePayment(sampleReq).isFailure)
+    val settingsRes = repo.savePaymentSettings(PaymentSettings())
+    assertTrue(settingsRes.isFailure)
+    assertTrue(settingsRes.exceptionOrNull()?.message?.contains("not-the-owner-uid") == true)
+    assertTrue(settingsRes.exceptionOrNull()?.message?.contains(DarkMaskConstants.AUTHORIZED_ADMIN_UID) == true)
+
+    val approveRes = repo.approvePayment(sampleReq)
+    assertTrue(approveRes.isFailure)
+    assertTrue(approveRes.exceptionOrNull()?.message?.contains("not-the-owner-uid") == true)
+
     assertTrue(repo.rejectPayment(sampleReq, "Invalid UTR").isFailure)
     assertTrue(repo.revokeAccess(sampleReq).isFailure)
     assertTrue(db.updatesLog.isEmpty())
@@ -195,48 +211,115 @@ class PaidAppPurchaseSystemTest {
         requestedAt = fixedNow - 60_000L
     )
 
-    // Approve atomically: /paymentRequests/{id} -> approved + activationAt; /userPurchases/{uid}/{appId} -> active + revoked=false + permanent
+    // Approve atomically using leaf-level paths & server timestamps
     val approved = repo.approvePayment(pending).getOrThrow()
     assertEquals(PaymentStatus.APPROVED, approved.status)
     assertEquals(DarkMaskConstants.AUTHORIZED_ADMIN_UID, approved.reviewedByUid)
     assertEquals(fixedNow, approved.reviewedAt)
     assertEquals(fixedNow, approved.activationAt)
     assertEquals(0L, approved.expiresAt)
-    val approveUpdate = db.updatesLog.last()
-    val reqMap = approveUpdate["${DarkMaskConstants.NODE_PAYMENT_REQUESTS}/req_99"] as Map<*, *>
-    assertEquals("approved", reqMap["status"])
-    assertEquals(DarkMaskConstants.AUTHORIZED_ADMIN_UID, reqMap["reviewedByUid"])
-    assertEquals(fixedNow, reqMap["reviewedAt"])
-    assertEquals(fixedNow, reqMap["activationAt"])
 
-    val purchaseMap = approveUpdate["${DarkMaskConstants.NODE_USER_PURCHASES}/buyer_uid_42/paid_pro"] as Map<*, *>
-    assertEquals("active", purchaseMap["status"])
-    assertEquals(false, purchaseMap["revoked"])
-    assertEquals("permanent", purchaseMap["accessType"])
-    val purchase = UserPurchase.fromMap("paid_pro", purchaseMap)
+    val approveUpdate = db.updatesLog.last()
+    assertEquals("approved", approveUpdate["${DarkMaskConstants.NODE_PAYMENT_REQUESTS}/req_99/status"])
+    assertEquals(DarkMaskConstants.AUTHORIZED_ADMIN_UID, approveUpdate["${DarkMaskConstants.NODE_PAYMENT_REQUESTS}/req_99/reviewedByUid"])
+    assertEquals(db.serverTimestampSentinel, approveUpdate["${DarkMaskConstants.NODE_PAYMENT_REQUESTS}/req_99/reviewedAt"])
+    assertEquals(db.serverTimestampSentinel, approveUpdate["${DarkMaskConstants.NODE_PAYMENT_REQUESTS}/req_99/activationAt"])
+    // Whole record overwrite must NOT happen (preserves screenshotDataUrl, utrNumber, amount)
+    assertFalse(approveUpdate.containsKey("${DarkMaskConstants.NODE_PAYMENT_REQUESTS}/req_99"))
+
+    assertEquals("active", approveUpdate["${DarkMaskConstants.NODE_USER_PURCHASES}/buyer_uid_42/paid_pro/status"])
+    assertEquals(false, approveUpdate["${DarkMaskConstants.NODE_USER_PURCHASES}/buyer_uid_42/paid_pro/revoked"])
+    assertEquals("permanent", approveUpdate["${DarkMaskConstants.NODE_USER_PURCHASES}/buyer_uid_42/paid_pro/accessType"])
+    assertEquals("paid_pro", approveUpdate["${DarkMaskConstants.NODE_USER_PURCHASES}/buyer_uid_42/paid_pro/appId"])
+    assertEquals("approved", approveUpdate["${DarkMaskConstants.NODE_USER_PAYMENT_REQUESTS}/buyer_uid_42/req_99/status"])
+
+    val purchase = UserPurchase.fromMap(
+        "paid_pro",
+        mapOf(
+            "appId" to approveUpdate["${DarkMaskConstants.NODE_USER_PURCHASES}/buyer_uid_42/paid_pro/appId"],
+            "status" to approveUpdate["${DarkMaskConstants.NODE_USER_PURCHASES}/buyer_uid_42/paid_pro/status"],
+            "revoked" to approveUpdate["${DarkMaskConstants.NODE_USER_PURCHASES}/buyer_uid_42/paid_pro/revoked"],
+            "accessType" to approveUpdate["${DarkMaskConstants.NODE_USER_PURCHASES}/buyer_uid_42/paid_pro/accessType"],
+            "activationAt" to fixedNow,
+            "expiresAt" to approveUpdate["${DarkMaskConstants.NODE_USER_PURCHASES}/buyer_uid_42/paid_pro/expiresAt"]
+        )
+    )
     assertTrue(purchase.isPermanent)
     assertTrue(purchase.isAccessActive(fixedNow + 365L * DarkMaskConstants.MS_PER_DAY))
     assertFalse(purchase.isExpired(fixedNow + 365L * DarkMaskConstants.MS_PER_DAY))
-    assertTrue(approveUpdate.containsKey("${DarkMaskConstants.NODE_USER_PAYMENT_REQUESTS}/buyer_uid_42/req_99"))
 
-    // Reject does NOT unlock userPurchases
+    // Reject does NOT unlock userPurchases and uses leaf-level updates
     val rejected = repo.rejectPayment(pending, "UTR not matched in bank statement").getOrThrow()
     assertEquals(PaymentStatus.REJECTED, rejected.status)
     assertEquals("UTR not matched in bank statement", rejected.rejectionReason)
     val rejectUpdate = db.updatesLog.last()
-    assertFalse(rejectUpdate.containsKey("${DarkMaskConstants.NODE_USER_PURCHASES}/buyer_uid_42/paid_pro"))
+    assertEquals("rejected", rejectUpdate["${DarkMaskConstants.NODE_PAYMENT_REQUESTS}/req_99/status"])
+    assertEquals("UTR not matched in bank statement", rejectUpdate["${DarkMaskConstants.NODE_PAYMENT_REQUESTS}/req_99/rejectionReason"])
+    assertFalse(rejectUpdate.keys.any { it.startsWith("${DarkMaskConstants.NODE_USER_PURCHASES}/") })
 
     // Revoke locks access immediately
     val revoked = repo.revokeAccess(approved).getOrThrow()
     assertEquals(PaymentStatus.REVOKED, revoked.status)
     assertEquals(fixedNow, revoked.revokedAt)
     val revokeUpdate = db.updatesLog.last()
-    val revokedPurchaseMap = revokeUpdate["${DarkMaskConstants.NODE_USER_PURCHASES}/buyer_uid_42/paid_pro"] as Map<*, *>
-    assertEquals("revoked", revokedPurchaseMap["status"])
-    assertEquals(true, revokedPurchaseMap["revoked"])
-    val revokedPurchase = UserPurchase.fromMap("paid_pro", revokedPurchaseMap)
+    assertEquals("revoked", revokeUpdate["${DarkMaskConstants.NODE_USER_PURCHASES}/buyer_uid_42/paid_pro/status"])
+    assertEquals(true, revokeUpdate["${DarkMaskConstants.NODE_USER_PURCHASES}/buyer_uid_42/paid_pro/revoked"])
+    val revokedPurchase = UserPurchase.fromMap(
+        "paid_pro",
+        mapOf(
+            "appId" to "paid_pro",
+            "status" to revokeUpdate["${DarkMaskConstants.NODE_USER_PURCHASES}/buyer_uid_42/paid_pro/status"],
+            "revoked" to revokeUpdate["${DarkMaskConstants.NODE_USER_PURCHASES}/buyer_uid_42/paid_pro/revoked"]
+        )
+    )
     assertFalse(revokedPurchase.isAccessActive(fixedNow))
     assertTrue(revokedPurchase.isRevoked())
+  }
+
+  @Test
+  fun `approve fails clearly when protectedDownloads url is missing`() = runTest {
+    val db = RecordingDb(protectedUrls = mutableMapOf())
+    val repo = AdminRepository(FakeAuth(DarkMaskConstants.AUTHORIZED_ADMIN_UID), db) { 1_700_000_000_000L }
+    val pending = PaymentRequest(
+        id = "req_missing_url",
+        userId = "buyer_1",
+        appId = "unconfigured_paid_app",
+        appName = "Unconfigured Pro",
+        amountInr = 299.0,
+        utr = "555566667777",
+        screenshotUrl = "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
+        status = PaymentStatus.PENDING
+    )
+    val res = repo.approvePayment(pending)
+    assertTrue(res.isFailure)
+    assertTrue(res.exceptionOrNull()?.message?.contains("/protectedDownloads/unconfigured_paid_app") == true)
+    assertTrue(db.updatesLog.isEmpty())
+  }
+
+  @Test
+  fun `payment request parses canonical screenshotDataUrl utrNumber and amount without legacy keys`() {
+    val req = PaymentRequest.fromMap(
+        fallbackId = "req_live_1",
+        map = mapOf(
+            "userId" to "uid_live_42",
+            "appId" to "dark_pro_live",
+            "appName" to "Dark Pro Live",
+            "utrNumber" to "432109876543",
+            "amount" to 249,
+            "screenshotDataUrl" to "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/",
+            "status" to "pending",
+            "createdAt" to 1_700_000_555_000L
+        )
+    )
+    assertEquals("req_live_1", req.id)
+    assertEquals("uid_live_42", req.userId)
+    assertEquals("dark_pro_live", req.appId)
+    assertEquals("432109876543", req.utrNumber)
+    assertEquals("432109876543", req.utr)
+    assertEquals(249.0, req.amount, 0.001)
+    assertEquals(249.0, req.amountInr, 0.001)
+    assertEquals("data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/", req.screenshotDataUrl)
+    assertEquals(1_700_000_555_000L, req.requestedAt)
   }
 
   @Test
@@ -399,8 +482,49 @@ class PaidAppPurchaseSystemTest {
     // Switch to Payment Requests tab
     composeRule.onNodeWithTag("tab_payment_requests").performClick()
     composeRule.onNodeWithText("DARK MASK PRO").assertIsDisplayed()
+    composeRule.onNodeWithText("App ID: app_pro").performScrollTo().assertIsDisplayed()
     composeRule.onNodeWithText("998877665544", substring = true).performScrollTo().assertIsDisplayed()
     composeRule.onNodeWithTag("approve_payment_req_ui_1").performScrollTo().assertIsDisplayed()
     composeRule.onNodeWithTag("reject_payment_req_ui_1").performScrollTo().assertIsDisplayed()
+  }
+
+  @Test
+  fun `payment request card shows Proof not uploaded when screenshotDataUrl is missing`() {
+    val missingProofRequest = PaymentRequest(
+        id = "req_no_proof",
+        userId = "buyer_no_proof",
+        appId = "app_no_proof",
+        appName = "No Proof App",
+        amountInr = 199.0,
+        utr = "112233445566",
+        screenshotUrl = "",
+        status = PaymentStatus.PENDING
+    )
+
+    composeRule.setContent {
+      DarkMaskAdminTheme {
+        PaymentManagementScreen(
+            settings = PaymentSettings(enabled = true),
+            requests = listOf(missingProofRequest),
+            onBack = {},
+            onSaveSettings = {},
+            onApproveRequest = {},
+            onRejectRequest = { _, _ -> },
+            onRevokeAccess = {},
+            initialTab = 1
+        )
+      }
+    }
+
+    composeRule.onNodeWithText("Proof not uploaded").assertIsDisplayed()
+    composeRule.onNodeWithText("App ID: app_no_proof").assertIsDisplayed()
+    composeRule.onNodeWithText("UTR: 112233445566").assertIsDisplayed()
+
+    // Full-screen viewer also shows "Proof not uploaded" instead of a broken image
+    composeRule.onNodeWithTag("view_screenshot_req_no_proof").performScrollTo().performClick()
+    composeRule.onNodeWithTag("screenshot_fullscreen_dialog").assertIsDisplayed()
+    composeRule.onNode(
+        hasText("Proof not uploaded") and hasAnyAncestor(hasTestTag("screenshot_fullscreen_dialog"))
+    ).assertIsDisplayed()
   }
 }

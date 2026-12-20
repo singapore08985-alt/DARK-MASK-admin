@@ -447,7 +447,7 @@ class FirebasePublicDataSource(
       }
       val database = databaseOrNull() ?: throw IllegalStateException("Firebase database unavailable.")
       val snapshot = runCatching {
-        database.getReference("${DarkMaskConstants.NODE_PROTECTED_DOWNLOADS}/$appId/apkDownloadUrl")
+        database.getReference("${DarkMaskConstants.NODE_PROTECTED_DOWNLOADS}/$appId")
             .get()
             .awaitTask()
       }.getOrElse { ex ->
@@ -459,7 +459,8 @@ class FirebasePublicDataSource(
         }
         throw ex
       }
-      val url = snapshot.getValue(String::class.java)?.trim().orEmpty()
+      val url = (snapshot.child("apkDownloadUrl").value as? String)?.trim().orEmpty()
+          .ifBlank { (snapshot.child("downloadUrl").value as? String)?.trim().orEmpty() }
       if (!StoreValidators.isValidRequiredHttpsUrl(url)) {
         throw IllegalStateException("Protected APK link is missing or unavailable. Contact admin.")
       }

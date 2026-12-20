@@ -21,6 +21,7 @@ import com.google.firebase.auth.FirebaseAuthInvalidUserException
 import com.google.firebase.database.DataSnapshot
 import com.google.firebase.database.DatabaseError
 import com.google.firebase.database.FirebaseDatabase
+import com.google.firebase.database.ServerValue
 import com.google.firebase.database.ValueEventListener
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -427,7 +428,8 @@ class FirebaseAdminDatabaseClient(private val context: Context) : AdminDatabaseC
         override fun onDataChange(snapshot: DataSnapshot) {
           val map = linkedMapOf<String, String>()
           snapshot.children.forEach { child ->
-            val url = (child.child("apkDownloadUrl").value as? String).orEmpty().trim()
+            val url = (child.child("apkDownloadUrl").value as? String)?.trim().orEmpty()
+                .ifBlank { (child.child("downloadUrl").value as? String)?.trim().orEmpty() }
             val key = child.key.orEmpty()
             if (key.isNotBlank() && url.isNotBlank()) map[key] = url
           }
@@ -489,9 +491,57 @@ class FirebaseAdminDatabaseClient(private val context: Context) : AdminDatabaseC
             } else {
               val ex = task.exception
               val message = if (ex?.message?.contains("Permission denied", ignoreCase = true) == true) {
-                "Permission denied by Firebase Security Rules. Only the authorized owner UID can modify data."
+                val signedInUid = runCatching {
+                  DarkMaskFirebaseInitializer.ensureInitialized(context)?.let { FirebaseAuth.getInstance(it).currentUser?.uid }
+                }.getOrNull()
+                val uidNote = if (signedInUid.isNullOrBlank()) {
+                  "No signed-in Firebase Auth user detected."
+                } else if (signedInUid != DarkMaskConstants.AUTHORIZED_ADMIN_UID) {
+                  "Signed-in UID ($signedInUid) does not match authorized owner UID (${DarkMaskConstants.AUTHORIZED_ADMIN_UID})."
+                } else {
+                  "Signed-in UID matches owner, so publish the updated database.rules.json in Firebase Console."
+                }
+                "Permission denied by Firebase Security Rules. $uidNote"
               } else {
                 ex?.localizedMessage ?: "Failed to update Firebase Realtime Database."
+              }
+              Log.e(TAG, "applyMultiPathUpdate failed: ${ex?.message ?: message}")
+              continuation.resume(Result.failure(IllegalStateException(message)))
+            }
+          }
+    }
+  }
+
+  override fun serverTimestampValue(): Any = ServerValue.TIMESTAMP
+
+  override suspend fun fetchProtectedDownloadUrl(appId: String): Result<String?> {
+    val cleanAppId = appId.trim()
+    if (cleanAppId.isBlank()) {
+      return Result.failure(IllegalArgumentException("App ID is blank."))
+    }
+    val database = databaseOrNull()
+        ?: return Result.failure(
+            IllegalStateException(
+                DarkMaskFirebaseInitializer.lastInitError
+                    ?: "Firebase is not configured for ${DarkMaskConstants.FIREBASE_PROJECT_ID}."
+            )
+        )
+    return suspendCancellableCoroutine { continuation ->
+      database.getReference(DarkMaskConstants.NODE_PROTECTED_DOWNLOADS).child(cleanAppId).get()
+          .addOnCompleteListener { task ->
+            if (!continuation.isActive) return@addOnCompleteListener
+            if (task.isSuccessful) {
+              val snap = task.result
+              val url = (snap?.child("apkDownloadUrl")?.value as? String)?.trim().orEmpty()
+                  .ifBlank { (snap?.child("downloadUrl")?.value as? String)?.trim().orEmpty() }
+                  .ifBlank { null }
+              continuation.resume(Result.success(url))
+            } else {
+              val ex = task.exception
+              val message = if (ex?.message?.contains("Permission denied", ignoreCase = true) == true) {
+                "Permission denied reading /protectedDownloads/$cleanAppId. Confirm owner UID login and published database.rules.json."
+              } else {
+                ex?.localizedMessage ?: "Failed to verify /protectedDownloads/$cleanAppId."
               }
               continuation.resume(Result.failure(IllegalStateException(message)))
             }

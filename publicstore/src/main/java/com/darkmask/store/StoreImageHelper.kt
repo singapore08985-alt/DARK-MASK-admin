@@ -79,7 +79,7 @@ object StoreImageHelper {
     val comma = trimmed.indexOf(',')
     if (comma <= 0 || comma == trimmed.lastIndex) return null
     return runCatching {
-      val b64 = trimmed.substring(comma + 1)
+      val b64 = trimmed.substring(comma + 1).replace("\\s+".toRegex(), "")
       val bytes = Base64.decode(b64, Base64.DEFAULT)
       BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
     }.getOrNull()

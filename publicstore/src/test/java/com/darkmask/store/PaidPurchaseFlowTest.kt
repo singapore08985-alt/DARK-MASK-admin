@@ -120,6 +120,12 @@ class PaidPurchaseFlowTest {
     assertEquals(0L, safeMap["expiresAt"])
     assertEquals(0L, safeMap["reviewedAt"])
     assertEquals("", safeMap["reviewedByUid"])
+    assertEquals("https://example.com/p.jpg", safeMap["screenshotDataUrl"])
+    assertEquals("https://example.com/p.jpg", safeMap["screenshotUrl"])
+    assertEquals("123456789012", safeMap["utrNumber"])
+    assertEquals("123456789012", safeMap["utr"])
+    assertEquals(149.0, safeMap["amount"])
+    assertEquals(149.0, safeMap["amountInr"])
   }
 
   @Test
