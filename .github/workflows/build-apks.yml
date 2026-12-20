@@ -78,9 +78,20 @@ jobs:
         run: |
           if [ -n "$GOOGLE_SERVICES_JSON" ]; then
             printf '%s' "$GOOGLE_SERVICES_JSON" | base64 --decode > app/google-services.json
+          elif [ ! -s app/google-services.json ]; then
+            if [ -s google-services.json ]; then
+              cp google-services.json app/google-services.json
+              echo "Copied root google-services.json to app/google-services.json."
+            else
+              ASSET_GS="$(ls -t public/assets/aistudio/google-services*.json 2>/dev/null | head -1 || true)"
+              if [ -n "$ASSET_GS" ] && [ -s "$ASSET_GS" ]; then
+                cp "$ASSET_GS" app/google-services.json
+                echo "Copied $ASSET_GS to app/google-services.json."
+              fi
+            fi
           fi
           if [ ! -s app/google-services.json ]; then
-            echo "::error::app/google-services.json is missing! Commit app/google-services.json or set the GOOGLE_SERVICES_JSON (base64) repository secret."
+            echo "::error::app/google-services.json is missing! Sync this project to GitHub (so app/google-services.json is committed) or set the GOOGLE_SERVICES_JSON (base64) repository secret."
             exit 1
           fi
           if [ -n "$PUBLIC_GOOGLE_SERVICES_JSON" ]; then
