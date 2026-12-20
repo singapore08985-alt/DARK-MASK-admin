@@ -24,6 +24,8 @@ data class AdminDatabaseSnapshot(
     val storeSettings: StoreSettings = StoreSettings(),
     val paymentSettings: PaymentSettings = PaymentSettings(),
     val paymentRequests: List<PaymentRequest> = emptyList(),
+    val paymentRequestsSynced: Boolean = false,
+    val paymentRequestsError: String? = null,
     val protectedDownloadUrls: Map<String, String> = emptyMap(),
     val systemConfig: MainAiSystemConfig = MainAiSystemConfig(),
     val systemConfigSynced: Boolean = false,

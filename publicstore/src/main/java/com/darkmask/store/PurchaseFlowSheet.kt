@@ -214,12 +214,14 @@ fun PaidAppPurchaseSheet(
         StatusCard(
             accent = StoreEmerald,
             icon = Icons.Rounded.Verified,
-            title = "Payment Verified",
-            body = "Your access is active. Download is verified securely by the server."
+            title = "Payment Verified – Permanent Access",
+            body = "Your payment has been verified by the admin. Your protected APK download is now unlocked."
         ) {
-          DetailRow("Plan", "${purchase.planLabel} (${purchase.durationDays} days)")
-          DetailRow("Activated", formatDate(purchase.activatedAt))
-          DetailRow("Expires", formatDate(purchase.expiresAt))
+          DetailRow("Access Type", if (purchase.isPermanent) "Permanent Access" else "${purchase.planLabel} (${purchase.durationDays} days)")
+          DetailRow("Activated", formatDate(purchase.activationAt))
+          if (!purchase.isPermanent && purchase.expiresAt > 0L) {
+            DetailRow("Expires", formatDate(purchase.expiresAt))
+          }
           Spacer(Modifier.height(6.dp))
           val busy = state.downloadBusyAppId == app.id
           Button(
@@ -727,10 +729,23 @@ fun BuyerAccountSheet(
             ) {
               Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(purchase.appName.ifBlank { purchase.appId }, style = MaterialTheme.typography.titleMedium, color = StoreText)
-                Text(if (active) "VERIFIED" else "EXPIRED", style = MaterialTheme.typography.labelSmall, color = accent)
+                Text(
+                    text = when {
+                      active && purchase.isPermanent -> "PERMANENT"
+                      active -> "VERIFIED"
+                      purchase.isRevoked() -> "REVOKED"
+                      else -> "EXPIRED"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = accent
+                )
               }
               Text(
-                  "${purchase.planLabel} • Expires ${formatDate(purchase.expiresAt)}",
+                  text = when {
+                    active && purchase.isPermanent -> "Payment Verified – Permanent Access"
+                    purchase.isRevoked() -> "Access revoked by admin"
+                    else -> "${purchase.planLabel} • Expires ${formatDate(purchase.expiresAt)}"
+                  },
                   style = MaterialTheme.typography.bodyMedium,
                   color = StoreTextMuted
               )
@@ -745,9 +760,9 @@ fun BuyerAccountSheet(
           state.userRequests.take(10).forEach { req: PaymentRequest ->
             val eff = req.effectiveStatus()
             val color = when (eff) {
-              PaymentStatus.APPROVED -> StoreEmerald
+              PaymentStatus.APPROVED, PaymentStatus.ACTIVE -> StoreEmerald
               PaymentStatus.PENDING -> StoreAmber
-              PaymentStatus.REJECTED, PaymentStatus.EXPIRED -> StoreCrimson
+              PaymentStatus.REJECTED, PaymentStatus.EXPIRED, PaymentStatus.REVOKED -> StoreCrimson
             }
             Column(
                 modifier = Modifier

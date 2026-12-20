@@ -75,7 +75,7 @@ data class PublicStoreUiState(
     if (purchase?.isAccessActive(nowMs) == true) return PaidAppAccessState.ACTIVE
     val latestReq = latestRequestFor(app.id)
     if (latestReq?.effectiveStatus(nowMs) == PaymentStatus.PENDING) return PaidAppAccessState.PENDING
-    if (purchase?.isExpired(nowMs) == true) return PaidAppAccessState.EXPIRED
+    if (purchase?.isRevoked() == true || purchase?.isExpired(nowMs) == true) return PaidAppAccessState.EXPIRED
     if (latestReq?.effectiveStatus(nowMs) == PaymentStatus.REJECTED) return PaidAppAccessState.REJECTED
     if (!app.purchaseAvailable || !paymentSettings.enabled) return PaidAppAccessState.PAUSED
     return PaidAppAccessState.BUY_NOW
@@ -115,7 +115,7 @@ class PublicStoreViewModel(
                         ?: payload.publishedApps.firstOrNull { it.id == id }?.name
                   }
                   if (names.isNotEmpty()) {
-                    approvalNotice = "Payment verified for ${names.joinToString(", ")}! Download unlocked."
+                    approvalNotice = "Payment Verified – Permanent Access for ${names.joinToString(", ")}! Download unlocked."
                   }
                 }
               }

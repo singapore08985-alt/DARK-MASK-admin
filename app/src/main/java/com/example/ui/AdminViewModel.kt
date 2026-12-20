@@ -8,9 +8,11 @@ import com.darkmask.core.AiMaintenanceConfig
 import com.darkmask.core.AiUpdateConfig
 import com.darkmask.core.PaymentRequest
 import com.darkmask.core.PaymentSettings
+import com.darkmask.core.PaymentStatus
 import com.darkmask.core.StoreApp
 import com.darkmask.core.StoreCategory
 import com.darkmask.core.StoreSettings
+import com.darkmask.core.StoreValidators
 import com.darkmask.core.SubscriptionPlan
 import android.content.Context
 import android.net.Uri
@@ -74,6 +76,9 @@ data class AdminUiState(
     val aiFeedback: AiControlFeedback = AiControlFeedback(),
     val showUpdateManager: Boolean = false,
     val showPaymentManager: Boolean = false,
+    val paymentManagerInitialTab: Int = 0,
+    val unreadPaymentRequestsCount: Int = 0,
+    val newPaymentAlert: PaymentRequest? = null,
     val inspectedApk: InspectedApkInfo? = null,
     val apkInspectProgress: Float? = null,
     val apkInspectError: String? = null,
@@ -98,6 +103,9 @@ class AdminViewModel(
   val uiState: StateFlow<AdminUiState> = _uiState.asStateFlow()
 
   private var syncJob: Job? = null
+  private var initializedPaymentRequests = false
+  private var knownPendingRequestIds: Set<String> = emptySet()
+  private var unreadPaymentRequestIds: Set<String> = emptySet()
 
   init {
     val existing = repository.getAuthorizedSession()
@@ -162,6 +170,9 @@ class AdminViewModel(
   fun signOut() {
     syncJob?.cancel()
     syncJob = null
+    initializedPaymentRequests = false
+    knownPendingRequestIds = emptySet()
+    unreadPaymentRequestIds = emptySet()
     repository.signOut()
     _uiState.update {
       AdminUiState(
@@ -184,8 +195,33 @@ class AdminViewModel(
     _uiState.update { it.copy(showUpdateManager = false) }
   }
 
-  fun openPaymentManager() {
-    _uiState.update { it.copy(activeTab = AdminDestination.STORE, showPaymentManager = true, showUpdateManager = false) }
+  fun openPaymentManager(initialTab: Int = 0) {
+    if (initialTab == 1) {
+      unreadPaymentRequestIds = emptySet()
+    }
+    _uiState.update {
+      it.copy(
+          activeTab = AdminDestination.STORE,
+          showPaymentManager = true,
+          paymentManagerInitialTab = initialTab,
+          showUpdateManager = false,
+          unreadPaymentRequestsCount = if (initialTab == 1) 0 else it.unreadPaymentRequestsCount,
+          newPaymentAlert = if (initialTab == 1) null else it.newPaymentAlert
+      )
+    }
+  }
+
+  fun openPaymentRequests() {
+    openPaymentManager(initialTab = 1)
+  }
+
+  fun markPaymentRequestsRead() {
+    unreadPaymentRequestIds = emptySet()
+    _uiState.update { it.copy(unreadPaymentRequestsCount = 0, newPaymentAlert = null) }
+  }
+
+  fun dismissNewPaymentAlert() {
+    _uiState.update { it.copy(newPaymentAlert = null) }
   }
 
   fun closePaymentManager() {
@@ -209,12 +245,50 @@ class AdminViewModel(
       repository.observeDatabase().collect { result ->
         result.fold(
             onSuccess = { snap ->
-              _uiState.update {
-                it.copy(
+              val currentPending = snap.paymentRequests.filter {
+                it.effectiveStatus() == PaymentStatus.PENDING && it.id.isNotBlank()
+              }
+              val currentPendingIds = currentPending.map { it.id }.toSet()
+              val viewingRequests = _uiState.value.showPaymentManager &&
+                  _uiState.value.paymentManagerInitialTab == 1
+              var newlyArrived: PaymentRequest? = null
+
+              if (snap.paymentRequestsSynced) {
+                if (!initializedPaymentRequests) {
+                  initializedPaymentRequests = true
+                  knownPendingRequestIds = currentPendingIds
+                  unreadPaymentRequestIds = if (viewingRequests) emptySet() else currentPendingIds
+                } else {
+                  val arrivedIds = currentPendingIds - knownPendingRequestIds
+                  knownPendingRequestIds = currentPendingIds
+                  if (arrivedIds.isNotEmpty() && !viewingRequests) {
+                    unreadPaymentRequestIds = (unreadPaymentRequestIds intersect currentPendingIds) + arrivedIds
+                    newlyArrived = currentPending
+                        .filter { it.id in arrivedIds }
+                        .maxByOrNull { it.requestedAt }
+                  } else {
+                    unreadPaymentRequestIds = if (viewingRequests) {
+                      emptySet()
+                    } else {
+                      unreadPaymentRequestIds intersect currentPendingIds
+                    }
+                  }
+                }
+              }
+
+              val alertMsg = newlyArrived?.let {
+                "New payment request: ${it.appName.ifBlank { it.appId }} (${StoreValidators.formatInr(it.amountInr)})"
+              }
+
+              _uiState.update { current ->
+                current.copy(
                     snapshot = snap,
                     metrics = AdminRepository.computeMetrics(snap),
                     isLoadingData = false,
-                    syncError = null
+                    syncError = null,
+                    unreadPaymentRequestsCount = unreadPaymentRequestIds.size,
+                    newPaymentAlert = newlyArrived ?: current.newPaymentAlert,
+                    snackbarMessage = alertMsg ?: current.snackbarMessage
                 )
               }
             },

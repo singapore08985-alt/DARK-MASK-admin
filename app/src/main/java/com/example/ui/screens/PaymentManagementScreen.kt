@@ -111,11 +111,17 @@ fun PaymentManagementScreen(
     onRejectRequest: (PaymentRequest, String) -> Unit,
     onRevokeAccess: (PaymentRequest) -> Unit,
     modifier: Modifier = Modifier,
-    initialTab: Int = 0
+    initialTab: Int = 0,
+    syncError: String? = null,
+    isSynced: Boolean = false,
+    onTabSelected: (Int) -> Unit = {}
 ) {
   BackHandler(onBack = onBack)
 
   var activeTab by remember { mutableIntStateOf(initialTab) }
+  LaunchedEffect(initialTab) {
+    activeTab = initialTab
+  }
   val pendingCount = remember(requests) { requests.count { it.effectiveStatus() == PaymentStatus.PENDING } }
 
   Column(
@@ -166,13 +172,19 @@ fun PaymentManagementScreen(
     ) {
       Tab(
           selected = activeTab == 0,
-          onClick = { activeTab = 0 },
+          onClick = {
+            activeTab = 0
+            onTabSelected(0)
+          },
           text = { Text("Payment Settings") },
           modifier = Modifier.testTag("tab_payment_settings")
       )
       Tab(
           selected = activeTab == 1,
-          onClick = { activeTab = 1 },
+          onClick = {
+            activeTab = 1
+            onTabSelected(1)
+          },
           text = { Text(if (pendingCount > 0) "Requests ($pendingCount)" else "Payment Requests") },
           modifier = Modifier.testTag("tab_payment_requests")
       )
@@ -186,6 +198,8 @@ fun PaymentManagementScreen(
     } else {
       PaymentRequestsTab(
           requests = requests,
+          syncError = syncError,
+          isSynced = isSynced,
           onApprove = onApproveRequest,
           onReject = onRejectRequest,
           onRevoke = onRevokeAccess
@@ -409,12 +423,14 @@ private enum class RequestFilter(val label: String, val status: PaymentStatus?) 
   PENDING("Pending", PaymentStatus.PENDING),
   APPROVED("Approved", PaymentStatus.APPROVED),
   REJECTED("Rejected", PaymentStatus.REJECTED),
-  EXPIRED("Expired", PaymentStatus.EXPIRED)
+  REVOKED("Revoked", PaymentStatus.REVOKED)
 }
 
 @Composable
 private fun PaymentRequestsTab(
     requests: List<PaymentRequest>,
+    syncError: String?,
+    isSynced: Boolean,
     onApprove: (PaymentRequest) -> Unit,
     onReject: (PaymentRequest, String) -> Unit,
     onRevoke: (PaymentRequest) -> Unit
@@ -428,7 +444,15 @@ private fun PaymentRequestsTab(
 
   val filtered = remember(requests, filter) {
     val now = System.currentTimeMillis()
-    requests.filter { filter.status == null || it.effectiveStatus(now) == filter.status }
+    requests.filter { req ->
+      val eff = req.effectiveStatus(now)
+      when (filter) {
+        RequestFilter.ALL -> true
+        RequestFilter.APPROVED -> eff == PaymentStatus.APPROVED || eff == PaymentStatus.ACTIVE
+        RequestFilter.REVOKED -> eff == PaymentStatus.REVOKED || eff == PaymentStatus.EXPIRED
+        else -> eff == filter.status
+      }
+    }
   }
 
   Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -440,6 +464,33 @@ private fun PaymentRequestsTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+      if (!syncError.isNullOrBlank()) {
+        item {
+          GlassCard(
+              accentBrush = Brush.linearGradient(listOf(CrimsonGlow, AmberGlow)),
+              contentPadding = PaddingValues(14.dp),
+              modifier = Modifier.testTag("payment_requests_sync_error")
+          ) {
+            Text("Realtime Sync Error (/paymentRequests)", style = MaterialTheme.typography.labelLarge, color = CrimsonGlow)
+            Spacer(Modifier.height(4.dp))
+            Text(syncError, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+          }
+        }
+      } else if (isSynced) {
+        item {
+          Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            NeonBadge(text = "LIVE /paymentRequests", color = EmeraldGlow, dot = true)
+            Text(
+                text = "${requests.size} total • ${requests.count { it.effectiveStatus() == PaymentStatus.PENDING }} pending",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextMuted
+            )
+          }
+        }
+      }
       item {
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           items(RequestFilter.entries) { item ->
@@ -537,7 +588,7 @@ private fun PaymentRequestsTab(
         title = { Text("Approve Payment?", color = TextPrimary) },
         text = {
           Text(
-              "Approve ${StoreValidators.formatInr(req.amountInr)} for ${req.appName} (${req.planLabel}, ${req.durationDays} days)? This grants server-verified access to the protected APK download until expiry.",
+              "Approve ${StoreValidators.formatInr(req.amountInr)} for ${req.appName}? This atomically marks /paymentRequests/${req.id} as approved and unlocks permanent access in /userPurchases/${req.userId}/${req.appId}.",
               color = TextSecondary
           )
         },
@@ -637,9 +688,9 @@ private fun PaymentRequestCard(
   val status = request.effectiveStatus()
   val badgeColor = when (status) {
     PaymentStatus.PENDING -> AmberGlow
-    PaymentStatus.APPROVED -> EmeraldGlow
+    PaymentStatus.APPROVED, PaymentStatus.ACTIVE -> EmeraldGlow
     PaymentStatus.REJECTED -> CrimsonGlow
-    PaymentStatus.EXPIRED -> TextMuted
+    PaymentStatus.EXPIRED, PaymentStatus.REVOKED -> TextMuted
   }
   val dateFmt = remember { SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.getDefault()) }
 
@@ -718,6 +769,17 @@ private fun PaymentRequestCard(
                 color = TextMuted
             )
           }
+          if (request.activationAt > 0L) {
+            Text(
+                text = if (request.expiresAt == 0L) {
+                  "Activated: ${dateFmt.format(Date(request.activationAt))} (Permanent)"
+                } else {
+                  "Activated: ${dateFmt.format(Date(request.activationAt))}"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = if (status == PaymentStatus.APPROVED || status == PaymentStatus.ACTIVE) EmeraldGlow else TextMuted
+            )
+          }
           if (request.expiresAt > 0L) {
             Text(
                 text = "Expires: ${dateFmt.format(Date(request.expiresAt))}",
@@ -783,7 +845,7 @@ private fun PaymentRequestCard(
             Text("Reject Payment", color = CrimsonGlow, style = MaterialTheme.typography.labelMedium)
           }
         }
-        if (status == PaymentStatus.APPROVED) {
+        if (status == PaymentStatus.APPROVED || status == PaymentStatus.ACTIVE) {
           OutlinedButton(
               onClick = onRevokeClick,
               modifier = Modifier

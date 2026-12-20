@@ -65,6 +65,21 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import com.darkmask.core.StoreValidators
+import com.example.notifications.PaymentNotificationHelper
+import com.example.ui.theme.AmberGlow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.darkmask.core.StoreApp
 import com.example.R
@@ -122,8 +137,30 @@ private fun AuthorizedAdminShell(
     viewModel: AdminViewModel
 ) {
   val snackbarHostState = remember { SnackbarHostState() }
+  val context = LocalContext.current
   var showAppEditor by remember { mutableStateOf(false) }
   var appBeingEdited by remember { mutableStateOf<StoreApp?>(null) }
+
+  val notifPermLauncher = rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.RequestPermission()
+  ) { /* Optional system notification permission handled gracefully */ }
+
+  LaunchedEffect(Unit) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      val granted = ContextCompat.checkSelfPermission(
+          context,
+          Manifest.permission.POST_NOTIFICATIONS
+      ) == PackageManager.PERMISSION_GRANTED
+      if (!granted) {
+        notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+      }
+    }
+  }
+
+  LaunchedEffect(state.newPaymentAlert?.id) {
+    val alert = state.newPaymentAlert ?: return@LaunchedEffect
+    PaymentNotificationHelper.notifyNewPaymentRequest(context, alert)
+  }
 
   LaunchedEffect(state.snackbarMessage) {
     val msg = state.snackbarMessage
@@ -135,6 +172,9 @@ private fun AuthorizedAdminShell(
 
   val allApps = remember(state.snapshot.publishedApps, state.snapshot.draftApps) {
     (state.snapshot.publishedApps + state.snapshot.draftApps).sortedByDescending { it.updatedAt }
+  }
+  val pendingPaymentsCount = remember(state.snapshot.paymentRequests) {
+    state.snapshot.paymentRequests.count { it.effectiveStatus() == PaymentStatus.PENDING }
   }
 
   CyberAtmosphereBackground {
@@ -280,15 +320,84 @@ private fun AuthorizedAdminShell(
                 }
               }
 
-              IconButton(
-                  onClick = viewModel::signOut,
-                  modifier = Modifier.testTag("sign_out_button")
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = viewModel::openPaymentRequests,
+                    modifier = Modifier.testTag("topbar_payment_requests_button")
+                ) {
+                  BadgedBox(
+                      badge = {
+                        if (state.unreadPaymentRequestsCount > 0) {
+                          Badge(
+                              containerColor = AmberGlow,
+                              contentColor = ObsidianSurface,
+                              modifier = Modifier.testTag("topbar_payment_unread_badge")
+                          ) {
+                            Text(
+                                text = if (state.unreadPaymentRequestsCount > 99) "99+" else state.unreadPaymentRequestsCount.toString(),
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                          }
+                        }
+                      }
+                  ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ReceiptLong,
+                        contentDescription = "Payment Requests",
+                        tint = if (state.unreadPaymentRequestsCount > 0) AmberGlow else ElectricBlueSoft
+                    )
+                  }
+                }
+                IconButton(
+                    onClick = viewModel::signOut,
+                    modifier = Modifier.testTag("sign_out_button")
+                ) {
+                  Icon(
+                      imageVector = Icons.AutoMirrored.Rounded.Logout,
+                      contentDescription = stringResource(R.string.sign_out_button),
+                      tint = TextSecondary
+                  )
+                }
+              }
+            }
+
+            state.newPaymentAlert?.let { alert ->
+              Row(
+                  modifier = Modifier
+                      .fillMaxWidth()
+                      .background(AmberGlow.copy(alpha = 0.16f))
+                      .border(0.5.dp, AmberGlow.copy(alpha = 0.45f))
+                      .padding(horizontal = 14.dp, vertical = 6.dp)
+                      .testTag("new_payment_alert_banner"),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.SpaceBetween
               ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.Logout,
-                    contentDescription = stringResource(R.string.sign_out_button),
-                    tint = TextSecondary
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                  Icon(
+                      imageVector = Icons.Rounded.NotificationsActive,
+                      contentDescription = null,
+                      tint = AmberGlow,
+                      modifier = Modifier.size(18.dp)
+                  )
+                  Text(
+                      text = "New payment: ${alert.appName.ifBlank { alert.appId }} • ${StoreValidators.formatInr(alert.amountInr)}",
+                      style = MaterialTheme.typography.labelLarge,
+                      color = TextPrimary,
+                      maxLines = 1
+                  )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                  TextButton(onClick = viewModel::openPaymentRequests) {
+                    Text("View", color = AmberGlow)
+                  }
+                  TextButton(onClick = viewModel::dismissNewPaymentAlert) {
+                    Text("Hide", color = TextSecondary)
+                  }
+                }
               }
             }
 
@@ -314,9 +423,12 @@ private fun AuthorizedAdminShell(
                     syncError = state.syncError,
                     aiMaintenanceEnabled = state.snapshot.systemConfig.maintenance.enabled,
                     aiConfigSynced = state.snapshot.systemConfigSynced,
+                    pendingPaymentsCount = pendingPaymentsCount,
+                    unreadPaymentsCount = state.unreadPaymentRequestsCount,
                     isWideScreen = isWide,
                     onRetrySync = viewModel::retrySync,
                     onNavigate = viewModel::selectTab,
+                    onOpenPaymentRequests = viewModel::openPaymentRequests,
                     onNewApp = {
                       appBeingEdited = null
                       showAppEditor = true
@@ -396,12 +508,15 @@ private fun AuthorizedAdminShell(
                         onSaveSettings = viewModel::savePaymentSettings,
                         onApproveRequest = viewModel::approvePayment,
                         onRejectRequest = viewModel::rejectPayment,
-                        onRevokeAccess = viewModel::revokeAccess
+                        onRevokeAccess = viewModel::revokeAccess,
+                        initialTab = state.paymentManagerInitialTab,
+                        syncError = state.snapshot.paymentRequestsError,
+                        isSynced = state.snapshot.paymentRequestsSynced,
+                        onTabSelected = { tab ->
+                          if (tab == 1) viewModel.markPaymentRequestsRead()
+                        }
                     )
                   } else {
-                    val pendingCount = state.snapshot.paymentRequests.count {
-                      it.effectiveStatus() == PaymentStatus.PENDING
-                    }
                     StoreSettingsScreen(
                         settings = state.snapshot.storeSettings,
                         publishedApps = state.snapshot.publishedApps,
@@ -410,8 +525,8 @@ private fun AuthorizedAdminShell(
                         onOpenCategories = { viewModel.selectTab(AdminDestination.CATEGORIES) },
                         paymentEnabled = state.snapshot.paymentSettings.enabled,
                         paymentUpiId = state.snapshot.paymentSettings.upiId,
-                        pendingPaymentsCount = pendingCount,
-                        onOpenPayments = viewModel::openPaymentManager
+                        pendingPaymentsCount = pendingPaymentsCount,
+                        onOpenPayments = { viewModel.openPaymentManager(0) }
                     )
                   }
                 }

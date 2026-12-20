@@ -713,7 +713,7 @@ private fun PriceLine(app: StoreApp, accessState: PaidAppAccessState) {
       Text("Free", style = MaterialTheme.typography.labelLarge, color = StoreEmerald)
     } else if (accessState == PaidAppAccessState.ACTIVE) {
       Icon(Icons.Rounded.Verified, contentDescription = null, tint = StoreEmerald, modifier = Modifier.size(14.dp))
-      Text("Verified", style = MaterialTheme.typography.labelLarge, color = StoreEmerald)
+      Text("Payment Verified – Permanent Access", style = MaterialTheme.typography.labelSmall, color = StoreEmerald, maxLines = 1, overflow = TextOverflow.Ellipsis)
     } else if (accessState == PaidAppAccessState.PENDING) {
       Text("Payment Pending", style = MaterialTheme.typography.labelLarge, color = StoreAmber)
     } else if (accessState == PaidAppAccessState.EXPIRED) {

@@ -376,28 +376,28 @@ class AdminRepository(
       return Result.failure(IllegalArgumentException("Invalid payment request record."))
     }
     val now = clock()
-    val duration = request.durationDays.coerceAtLeast(1)
-    val expiresAt = now + duration.toLong() * DarkMaskConstants.MS_PER_DAY
     val approved = request.copy(
         status = PaymentStatus.APPROVED,
         reviewedAt = now,
         reviewedByUid = uid,
         rejectionReason = "",
         activatedAt = now,
-        expiresAt = expiresAt,
+        expiresAt = 0L,
         revokedAt = 0L
     )
     val purchase = UserPurchase(
         appId = approved.appId,
         appName = approved.appName,
         planId = approved.planId,
-        planLabel = approved.planLabel,
-        durationDays = duration,
+        planLabel = approved.planLabel.ifBlank { "Permanent Access" },
+        durationDays = approved.durationDays.coerceAtLeast(1),
         amountInr = approved.amountInr,
         requestId = approved.id,
-        status = PaymentStatus.APPROVED,
+        status = PaymentStatus.ACTIVE,
+        revoked = false,
+        accessType = UserPurchase.ACCESS_TYPE_PERMANENT,
         activatedAt = now,
-        expiresAt = expiresAt,
+        expiresAt = 0L,
         updatedAt = now,
         approvedByUid = uid
     )
@@ -409,7 +409,7 @@ class AdminRepository(
     val (changePath, changeMap) = changeEntry(
         "APPROVE_PAYMENT",
         approved.appName.ifBlank { approved.appId },
-        "Approved ${StoreValidators.formatInr(approved.amountInr)} (${duration}d) for ${approved.userId.take(8)}",
+        "Approved ${StoreValidators.formatInr(approved.amountInr)} (Permanent) for ${approved.userId.take(8)}",
         uid
     )
     updates[changePath] = changeMap
@@ -418,6 +418,9 @@ class AdminRepository(
 
   suspend fun rejectPayment(request: PaymentRequest, reason: String = ""): Result<PaymentRequest> {
     val uid = requireOwnerUid().getOrElse { return Result.failure(it) }
+    if (request.id.isBlank() || request.userId.isBlank()) {
+      return Result.failure(IllegalArgumentException("Invalid payment request record."))
+    }
     val now = clock()
     val rejected = request.copy(
         status = PaymentStatus.REJECTED,
@@ -443,23 +446,27 @@ class AdminRepository(
 
   suspend fun revokeAccess(request: PaymentRequest): Result<PaymentRequest> {
     val uid = requireOwnerUid().getOrElse { return Result.failure(it) }
+    if (request.id.isBlank() || request.userId.isBlank() || request.appId.isBlank()) {
+      return Result.failure(IllegalArgumentException("Invalid payment request record."))
+    }
     val now = clock()
     val revoked = request.copy(
-        status = PaymentStatus.EXPIRED,
+        status = PaymentStatus.REVOKED,
         reviewedAt = now,
         reviewedByUid = uid,
-        expiresAt = now,
         revokedAt = now
     )
-    val expiredPurchase = UserPurchase(
+    val revokedPurchase = UserPurchase(
         appId = revoked.appId,
         appName = revoked.appName,
         planId = revoked.planId,
         planLabel = revoked.planLabel,
-        durationDays = revoked.durationDays,
+        durationDays = revoked.durationDays.coerceAtLeast(1),
         amountInr = revoked.amountInr,
         requestId = revoked.id,
-        status = PaymentStatus.EXPIRED,
+        status = PaymentStatus.REVOKED,
+        revoked = true,
+        accessType = UserPurchase.ACCESS_TYPE_PERMANENT,
         activatedAt = request.activatedAt,
         expiresAt = now,
         updatedAt = now,
@@ -468,7 +475,7 @@ class AdminRepository(
     val updates = linkedMapOf<String, Any?>(
         "${DarkMaskConstants.NODE_PAYMENT_REQUESTS}/${revoked.id}" to revoked.toMap(),
         "${DarkMaskConstants.NODE_USER_PAYMENT_REQUESTS}/${revoked.userId}/${revoked.id}" to revoked.toMap(),
-        "${DarkMaskConstants.NODE_USER_PURCHASES}/${revoked.userId}/${revoked.appId}" to expiredPurchase.toMap()
+        "${DarkMaskConstants.NODE_USER_PURCHASES}/${revoked.userId}/${revoked.appId}" to revokedPurchase.toMap()
     )
     val (changePath, changeMap) = changeEntry(
         "REVOKE_ACCESS",

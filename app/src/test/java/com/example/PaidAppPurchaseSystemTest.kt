@@ -195,19 +195,28 @@ class PaidAppPurchaseSystemTest {
         requestedAt = fixedNow - 60_000L
     )
 
-    // Approve
+    // Approve atomically: /paymentRequests/{id} -> approved + activationAt; /userPurchases/{uid}/{appId} -> active + revoked=false + permanent
     val approved = repo.approvePayment(pending).getOrThrow()
-    val expectedExpiry = fixedNow + 7L * DarkMaskConstants.MS_PER_DAY
     assertEquals(PaymentStatus.APPROVED, approved.status)
-    assertEquals(fixedNow, approved.activatedAt)
-    assertEquals(expectedExpiry, approved.expiresAt)
+    assertEquals(DarkMaskConstants.AUTHORIZED_ADMIN_UID, approved.reviewedByUid)
+    assertEquals(fixedNow, approved.reviewedAt)
+    assertEquals(fixedNow, approved.activationAt)
+    assertEquals(0L, approved.expiresAt)
     val approveUpdate = db.updatesLog.last()
+    val reqMap = approveUpdate["${DarkMaskConstants.NODE_PAYMENT_REQUESTS}/req_99"] as Map<*, *>
+    assertEquals("approved", reqMap["status"])
+    assertEquals(DarkMaskConstants.AUTHORIZED_ADMIN_UID, reqMap["reviewedByUid"])
+    assertEquals(fixedNow, reqMap["reviewedAt"])
+    assertEquals(fixedNow, reqMap["activationAt"])
+
     val purchaseMap = approveUpdate["${DarkMaskConstants.NODE_USER_PURCHASES}/buyer_uid_42/paid_pro"] as Map<*, *>
+    assertEquals("active", purchaseMap["status"])
+    assertEquals(false, purchaseMap["revoked"])
+    assertEquals("permanent", purchaseMap["accessType"])
     val purchase = UserPurchase.fromMap("paid_pro", purchaseMap)
-    assertTrue(purchase.isAccessActive(fixedNow + 1000L))
-    assertFalse(purchase.isAccessActive(expectedExpiry))
-    assertTrue(purchase.isExpired(expectedExpiry))
-    assertTrue(approveUpdate.containsKey("${DarkMaskConstants.NODE_PAYMENT_REQUESTS}/req_99"))
+    assertTrue(purchase.isPermanent)
+    assertTrue(purchase.isAccessActive(fixedNow + 365L * DarkMaskConstants.MS_PER_DAY))
+    assertFalse(purchase.isExpired(fixedNow + 365L * DarkMaskConstants.MS_PER_DAY))
     assertTrue(approveUpdate.containsKey("${DarkMaskConstants.NODE_USER_PAYMENT_REQUESTS}/buyer_uid_42/req_99"))
 
     // Reject does NOT unlock userPurchases
@@ -217,23 +226,29 @@ class PaidAppPurchaseSystemTest {
     val rejectUpdate = db.updatesLog.last()
     assertFalse(rejectUpdate.containsKey("${DarkMaskConstants.NODE_USER_PURCHASES}/buyer_uid_42/paid_pro"))
 
-    // Revoke expires access immediately
+    // Revoke locks access immediately
     val revoked = repo.revokeAccess(approved).getOrThrow()
-    assertEquals(PaymentStatus.EXPIRED, revoked.status)
-    assertEquals(fixedNow, revoked.expiresAt)
+    assertEquals(PaymentStatus.REVOKED, revoked.status)
+    assertEquals(fixedNow, revoked.revokedAt)
     val revokeUpdate = db.updatesLog.last()
     val revokedPurchaseMap = revokeUpdate["${DarkMaskConstants.NODE_USER_PURCHASES}/buyer_uid_42/paid_pro"] as Map<*, *>
+    assertEquals("revoked", revokedPurchaseMap["status"])
+    assertEquals(true, revokedPurchaseMap["revoked"])
     val revokedPurchase = UserPurchase.fromMap("paid_pro", revokedPurchaseMap)
     assertFalse(revokedPurchase.isAccessActive(fixedNow))
-    assertTrue(revokedPurchase.isExpired(fixedNow))
+    assertTrue(revokedPurchase.isRevoked())
   }
 
   @Test
-  fun `database rules protect paid apk urls enforce server time expiry and block self approval`() {
+  fun `database rules protect paid apk urls enforce permanent access and keep screenshots private`() {
     val rulesFile = listOf(File("../database.rules.json"), File("database.rules.json"))
         .firstOrNull { it.exists() }
     assertNotNull("database.rules.json must exist at repository root", rulesFile)
     val rules = JSONObject(rulesFile!!.readText()).getJSONObject("rules")
+
+    // Root stays locked down (no public writes)
+    assertEquals(false, rules.getBoolean(".read"))
+    assertEquals(false, rules.getBoolean(".write"))
 
     // Existing nodes preserved
     assertTrue(rules.has("publishedApps"))
@@ -251,23 +266,92 @@ class PaidAppPurchaseSystemTest {
     assertTrue(publishedValidate.contains("apkDownloadUrl"))
     assertTrue(publishedValidate.contains("downloadUrl"))
 
-    // protectedDownloads requires owner or approved purchase with expiresAt > now
+    // protectedDownloads allows owner, active permanent non-revoked, OR unexpired legacy approved
     val protectedRead = rules.getJSONObject("protectedDownloads")
         .getJSONObject("\$appId").getString(".read")
-    assertTrue(protectedRead.contains("userPurchases/"))
-    assertTrue(protectedRead.contains("status').val() === 'approved'"))
+    assertTrue(protectedRead.contains("status').val() === 'active'"))
+    assertTrue(protectedRead.contains("revoked').val() !== true"))
+    assertTrue(protectedRead.contains("accessType').val() === 'permanent'"))
     assertTrue(protectedRead.contains("expiresAt').val() > now"))
+
+    // Privacy: paymentRequests and userPurchases readable only by owner or owning buyer
+    assertEquals(
+        "auth != null && auth.uid === '${DarkMaskConstants.AUTHORIZED_ADMIN_UID}'",
+        rules.getJSONObject("paymentRequests").getString(".read")
+    )
+    assertTrue(
+        rules.getJSONObject("paymentRequests").getJSONObject("\$requestId").getString(".read")
+            .contains("data.child('userId').val() === auth.uid")
+    )
+    assertEquals(
+        "auth != null && auth.uid === '${DarkMaskConstants.AUTHORIZED_ADMIN_UID}'",
+        rules.getJSONObject("userPurchases").getString(".read")
+    )
+    assertTrue(
+        rules.getJSONObject("userPurchases").getJSONObject("\$uid").getString(".read")
+            .contains("auth.uid === \$uid")
+    )
 
     // userPurchases writes restricted strictly to owner UID
     val purchasesWrite = rules.getJSONObject("userPurchases")
         .getJSONObject("\$uid").getString(".write")
     assertEquals("auth != null && auth.uid === '${DarkMaskConstants.AUTHORIZED_ADMIN_UID}'", purchasesWrite)
 
-    // paymentRequests blocks buyer self-approval (status forced to pending, activatedAt/expiresAt == 0)
+    // paymentRequests blocks buyer self-approval
     val reqWrite = rules.getJSONObject("paymentRequests")
         .getJSONObject("\$requestId").getString(".write")
     assertTrue(reqWrite.contains("status').val() === 'pending'"))
-    assertTrue(reqWrite.contains("expiresAt').val() === 0"))
+    assertTrue(reqWrite.contains("activationAt').val() === 0"))
+    assertTrue(reqWrite.contains("reviewedByUid').val() === ''"))
+  }
+
+  @Test
+  fun `admin view model tracks unread badge and alerts on newly arrived payment request`() = runTest {
+    val stream = kotlinx.coroutines.flow.MutableStateFlow(
+        Result.success(
+            AdminDatabaseSnapshot(
+                paymentRequests = listOf(
+                    PaymentRequest(id = "req_old", userId = "u1", appId = "a1", appName = "Old App", amountInr = 99.0, status = PaymentStatus.PENDING, requestedAt = 100L)
+                ),
+                paymentRequestsSynced = true
+            )
+        )
+    )
+    val fakeDb = object : AdminDatabaseClient {
+      override val isConfigured: Boolean = true
+      override fun observeSnapshot(): Flow<Result<AdminDatabaseSnapshot>> = stream
+      override suspend fun applyMultiPathUpdate(updates: Map<String, Any?>): Result<Unit> = Result.success(Unit)
+    }
+    val repo = AdminRepository(FakeAuth(DarkMaskConstants.AUTHORIZED_ADMIN_UID), fakeDb)
+    val vm = com.example.ui.AdminViewModel(repo)
+    composeRule.waitForIdle()
+
+    // Initial pending request shows unread count badge without spamming alert banner
+    assertEquals(1, vm.uiState.value.unreadPaymentRequestsCount)
+    assertNull(vm.uiState.value.newPaymentAlert)
+
+    // New payment request arrives in real time
+    val newReq = PaymentRequest(id = "req_new", userId = "u2", appId = "a2", appName = "New Pro App", amountInr = 499.0, utr = "445566778899", status = PaymentStatus.PENDING, requestedAt = 200L)
+    stream.value = Result.success(
+        AdminDatabaseSnapshot(
+            paymentRequests = listOf(
+                PaymentRequest(id = "req_old", userId = "u1", appId = "a1", appName = "Old App", amountInr = 99.0, status = PaymentStatus.PENDING, requestedAt = 100L),
+                newReq
+            ),
+            paymentRequestsSynced = true
+        )
+    )
+    composeRule.waitForIdle()
+
+    assertEquals(2, vm.uiState.value.unreadPaymentRequestsCount)
+    assertEquals("req_new", vm.uiState.value.newPaymentAlert?.id)
+
+    // Opening Payment Requests clears unread badge and banner
+    vm.openPaymentRequests()
+    assertEquals(0, vm.uiState.value.unreadPaymentRequestsCount)
+    assertNull(vm.uiState.value.newPaymentAlert)
+    assertTrue(vm.uiState.value.showPaymentManager)
+    assertEquals(1, vm.uiState.value.paymentManagerInitialTab)
   }
 
   @Test

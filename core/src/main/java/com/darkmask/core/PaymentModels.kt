@@ -5,8 +5,10 @@ import java.util.Locale
 enum class PaymentStatus(val key: String, val label: String) {
   PENDING("pending", "Pending"),
   APPROVED("approved", "Approved"),
+  ACTIVE("active", "Active"),
   REJECTED("rejected", "Rejected"),
-  EXPIRED("expired", "Expired");
+  EXPIRED("expired", "Expired"),
+  REVOKED("revoked", "Revoked");
 
   companion object {
     fun fromKey(raw: String?): PaymentStatus {
@@ -75,6 +77,9 @@ data class PaymentRequest(
     val expiresAt: Long = 0L,
     val revokedAt: Long = 0L
 ) {
+  /** Canonical alias matching /paymentRequests/{requestId}/activationAt. */
+  val activationAt: Long get() = activatedAt
+
   fun effectiveStatus(nowMs: Long = System.currentTimeMillis()): PaymentStatus {
     return if (status == PaymentStatus.APPROVED && expiresAt > 0L && expiresAt <= nowMs) {
       PaymentStatus.EXPIRED
@@ -102,6 +107,7 @@ data class PaymentRequest(
       "reviewedAt" to 0L,
       "reviewedByUid" to "",
       "rejectionReason" to "",
+      "activationAt" to 0L,
       "activatedAt" to 0L,
       "expiresAt" to 0L,
       "revokedAt" to 0L
@@ -125,6 +131,7 @@ data class PaymentRequest(
       "reviewedAt" to reviewedAt,
       "reviewedByUid" to reviewedByUid,
       "rejectionReason" to rejectionReason.trim(),
+      "activationAt" to activatedAt,
       "activatedAt" to activatedAt,
       "expiresAt" to expiresAt,
       "revokedAt" to revokedAt
@@ -132,6 +139,8 @@ data class PaymentRequest(
 
   companion object {
     fun fromMap(fallbackId: String, map: Map<*, *>): PaymentRequest {
+      val activationTs = map["activationAt"].asLong(0L)
+          .takeIf { it > 0L } ?: map["activatedAt"].asLong(0L)
       return PaymentRequest(
           id = (map["id"] as? String)?.takeIf { it.isNotBlank() } ?: fallbackId,
           userId = (map["userId"] as? String).orEmpty(),
@@ -149,7 +158,7 @@ data class PaymentRequest(
           reviewedAt = map["reviewedAt"].asLong(0L),
           reviewedByUid = (map["reviewedByUid"] as? String).orEmpty(),
           rejectionReason = (map["rejectionReason"] as? String).orEmpty(),
-          activatedAt = map["activatedAt"].asLong(0L),
+          activatedAt = activationTs,
           expiresAt = map["expiresAt"].asLong(0L),
           revokedAt = map["revokedAt"].asLong(0L)
       )
@@ -166,19 +175,35 @@ data class UserPurchase(
     val amountInr: Double = 0.0,
     val requestId: String = "",
     val status: PaymentStatus = PaymentStatus.PENDING,
+    val revoked: Boolean = false,
+    val accessType: String = ACCESS_TYPE_PERMANENT,
     val activatedAt: Long = 0L,
     val expiresAt: Long = 0L,
     val updatedAt: Long = 0L,
     val approvedByUid: String = ""
 ) {
+  val activationAt: Long get() = activatedAt
+
+  val isPermanent: Boolean
+    get() = accessType.equals(ACCESS_TYPE_PERMANENT, ignoreCase = true)
+
   fun isAccessActive(nowMs: Long = System.currentTimeMillis()): Boolean {
-    return status == PaymentStatus.APPROVED && expiresAt > nowMs
+    if (revoked) return false
+    return when (status) {
+      PaymentStatus.ACTIVE -> isPermanent || expiresAt == 0L || expiresAt > nowMs
+      PaymentStatus.APPROVED -> isPermanent || expiresAt > nowMs
+      PaymentStatus.PENDING, PaymentStatus.REJECTED, PaymentStatus.EXPIRED, PaymentStatus.REVOKED -> false
+    }
   }
 
   fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean {
+    if (revoked || status == PaymentStatus.REVOKED) return false
     return status == PaymentStatus.EXPIRED ||
-        (status == PaymentStatus.APPROVED && expiresAt > 0L && expiresAt <= nowMs)
+        (!isPermanent && (status == PaymentStatus.APPROVED || status == PaymentStatus.ACTIVE) &&
+            expiresAt > 0L && expiresAt <= nowMs)
   }
+
+  fun isRevoked(): Boolean = revoked || status == PaymentStatus.REVOKED
 
   fun toMap(): Map<String, Any> = linkedMapOf(
       "appId" to appId,
@@ -190,6 +215,9 @@ data class UserPurchase(
       "currency" to DarkMaskConstants.CURRENCY_CODE,
       "requestId" to requestId,
       "status" to status.key,
+      "revoked" to revoked,
+      "accessType" to accessType.ifBlank { ACCESS_TYPE_PERMANENT },
+      "activationAt" to activatedAt,
       "activatedAt" to activatedAt,
       "expiresAt" to expiresAt,
       "updatedAt" to updatedAt,
@@ -197,7 +225,20 @@ data class UserPurchase(
   )
 
   companion object {
+    const val ACCESS_TYPE_PERMANENT = "permanent"
+    const val ACCESS_TYPE_SUBSCRIPTION = "subscription"
+
     fun fromMap(fallbackAppId: String, map: Map<*, *>): UserPurchase {
+      val parsedStatus = PaymentStatus.fromKey(map["status"] as? String)
+      val expiresTs = map["expiresAt"].asLong(0L)
+      val rawAccessType = (map["accessType"] as? String)?.trim().orEmpty()
+      val inferredAccessType = when {
+        rawAccessType.isNotBlank() -> rawAccessType
+        expiresTs > 0L && parsedStatus == PaymentStatus.APPROVED -> ACCESS_TYPE_SUBSCRIPTION
+        else -> ACCESS_TYPE_PERMANENT
+      }
+      val activationTs = map["activationAt"].asLong(0L)
+          .takeIf { it > 0L } ?: map["activatedAt"].asLong(0L)
       return UserPurchase(
           appId = (map["appId"] as? String)?.takeIf { it.isNotBlank() } ?: fallbackAppId,
           appName = (map["appName"] as? String).orEmpty(),
@@ -206,9 +247,11 @@ data class UserPurchase(
           durationDays = map["durationDays"].asInt(30).coerceAtLeast(1),
           amountInr = map["amountInr"].asDouble(0.0).coerceAtLeast(0.0),
           requestId = (map["requestId"] as? String).orEmpty(),
-          status = PaymentStatus.fromKey(map["status"] as? String),
-          activatedAt = map["activatedAt"].asLong(0L),
-          expiresAt = map["expiresAt"].asLong(0L),
+          status = parsedStatus,
+          revoked = map["revoked"] as? Boolean ?: (parsedStatus == PaymentStatus.REVOKED),
+          accessType = inferredAccessType,
+          activatedAt = activationTs,
+          expiresAt = expiresTs,
           updatedAt = map["updatedAt"].asLong(0L),
           approvedByUid = (map["approvedByUid"] as? String).orEmpty()
       )

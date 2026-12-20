@@ -53,25 +53,43 @@ class PaidPurchaseFlowTest {
     )
     assertEquals(PaidAppAccessState.REJECTED, rejectedState.accessStateFor(paidApp, now))
 
-    // Approved active unlocks download
-    val activeState = baseState.copy(
+    // Permanent active purchase unlocks download indefinitely until revoked
+    val permanentActiveState = baseState.copy(
         userPurchases = mapOf(
             "paid1" to UserPurchase(
                 appId = "paid1",
-                status = PaymentStatus.APPROVED,
+                status = PaymentStatus.ACTIVE,
+                revoked = false,
+                accessType = UserPurchase.ACCESS_TYPE_PERMANENT,
                 activatedAt = now - 10_000L,
-                expiresAt = now + DarkMaskConstants.MS_PER_DAY
+                expiresAt = 0L
             )
         )
     )
-    assertEquals(PaidAppAccessState.ACTIVE, activeState.accessStateFor(paidApp, now))
+    assertEquals(PaidAppAccessState.ACTIVE, permanentActiveState.accessStateFor(paidApp, now + 365L * DarkMaskConstants.MS_PER_DAY))
 
-    // Expired locks download
+    // Revoked permanent purchase locks download immediately
+    val revokedState = baseState.copy(
+        userPurchases = mapOf(
+            "paid1" to UserPurchase(
+                appId = "paid1",
+                status = PaymentStatus.ACTIVE,
+                revoked = true,
+                accessType = UserPurchase.ACCESS_TYPE_PERMANENT,
+                activatedAt = now - 10_000L,
+                expiresAt = 0L
+            )
+        )
+    )
+    assertEquals(PaidAppAccessState.EXPIRED, revokedState.accessStateFor(paidApp, now))
+
+    // Legacy time-limited expired purchase locks download
     val expiredState = baseState.copy(
         userPurchases = mapOf(
             "paid1" to UserPurchase(
                 appId = "paid1",
                 status = PaymentStatus.APPROVED,
+                accessType = UserPurchase.ACCESS_TYPE_SUBSCRIPTION,
                 activatedAt = now - 10L * DarkMaskConstants.MS_PER_DAY,
                 expiresAt = now - 1_000L
             )
@@ -97,6 +115,7 @@ class PaidPurchaseFlowTest {
     )
     val safeMap = req.toUserSubmissionMap()
     assertEquals("pending", safeMap["status"])
+    assertEquals(0L, safeMap["activationAt"])
     assertEquals(0L, safeMap["activatedAt"])
     assertEquals(0L, safeMap["expiresAt"])
     assertEquals(0L, safeMap["reviewedAt"])
@@ -125,24 +144,26 @@ class PaidPurchaseFlowTest {
     val vm = PublicStoreViewModel(PublicStoreRepository(fakeSource))
     assertNull(vm.uiState.value.statusBanner)
 
-    // Admin approves purchase live
+    // Admin approves purchase live with permanent active access
     stream.value = Result.success(
         stream.value.getOrThrow().copy(
             userPurchases = mapOf(
                 "paid1" to UserPurchase(
                     appId = "paid1",
                     appName = "Pro App",
-                    planLabel = "30 Days",
-                    status = PaymentStatus.APPROVED,
+                    planLabel = "Permanent Access",
+                    status = PaymentStatus.ACTIVE,
+                    revoked = false,
+                    accessType = UserPurchase.ACCESS_TYPE_PERMANENT,
                     activatedAt = now,
-                    expiresAt = now + DarkMaskConstants.MS_PER_DAY
+                    expiresAt = 0L
                 )
             )
         )
     )
 
     val banner = vm.uiState.value.statusBanner
-    assertTrue("Expected live approval banner", banner?.contains("Payment verified for Pro App") == true)
+    assertTrue("Expected permanent verification banner, got: $banner", banner?.contains("Payment Verified – Permanent Access for Pro App") == true)
     assertFalse(vm.uiState.value.statusIsError)
   }
 }

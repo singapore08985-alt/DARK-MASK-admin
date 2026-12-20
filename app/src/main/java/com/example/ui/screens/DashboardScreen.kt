@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.CurrencyRupee
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Storefront
@@ -90,7 +91,10 @@ fun DashboardScreen(
     onNewApp: () -> Unit,
     modifier: Modifier = Modifier,
     aiMaintenanceEnabled: Boolean = false,
-    aiConfigSynced: Boolean = false
+    aiConfigSynced: Boolean = false,
+    pendingPaymentsCount: Int = 0,
+    unreadPaymentsCount: Int = 0,
+    onOpenPaymentRequests: () -> Unit = {}
 ) {
   val statusTint = when (metrics.storeStatus) {
     StoreStatus.OPEN -> EmeraldGlow
@@ -295,6 +299,73 @@ fun DashboardScreen(
     }
 
     item {
+      val payAccent = if (pendingPaymentsCount > 0 || unreadPaymentsCount > 0) AmberGlow else EmeraldGlow
+      GlassCard(
+          modifier = Modifier
+              .fillMaxWidth()
+              .testTag("dashboard_payment_requests_card"),
+          accentBrush = Brush.linearGradient(
+              listOf(payAccent.copy(alpha = 0.7f), ElectricBlue.copy(alpha = 0.45f))
+          ),
+          contentPadding = PaddingValues(16.dp),
+          onClick = onOpenPaymentRequests
+      ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+          Box(
+              modifier = Modifier
+                  .size(44.dp)
+                  .clip(RoundedCornerShape(14.dp))
+                  .background(payAccent.copy(alpha = 0.16f)),
+              contentAlignment = Alignment.Center
+          ) {
+            Icon(
+                imageVector = Icons.Rounded.ReceiptLong,
+                contentDescription = "Payment Requests",
+                tint = payAccent,
+                modifier = Modifier.size(24.dp)
+            )
+          }
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "Payment Requests",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(4.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+              NeonBadge(
+                  text = if (pendingPaymentsCount > 0) "$pendingPaymentsCount Pending" else "All Clear",
+                  color = payAccent,
+                  dot = true
+              )
+              if (unreadPaymentsCount > 0) {
+                NeonBadge(
+                    text = "$unreadPaymentsCount New",
+                    color = CrimsonGlow
+                )
+              }
+            }
+          }
+          Icon(
+              imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+              contentDescription = "Open Payment Requests",
+              tint = ElectricBlueSoft,
+              modifier = Modifier.size(22.dp)
+          )
+        }
+      }
+    }
+
+    item {
       Text(
           text = "Live Command Metrics",
           style = MaterialTheme.typography.titleLarge,
@@ -339,6 +410,15 @@ fun DashboardScreen(
       )
       Spacer(Modifier.height(10.dp))
       LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+          QuickActionChip(
+              label = if (pendingPaymentsCount > 0) "Payments ($pendingPaymentsCount)" else "Payment Requests",
+              icon = Icons.Rounded.ReceiptLong,
+              accent = if (pendingPaymentsCount > 0) AmberGlow else EmeraldGlow,
+              onClick = onOpenPaymentRequests,
+              testTag = "quick_payment_requests"
+          )
+        }
         item {
           QuickActionChip(
               label = "AI Control",

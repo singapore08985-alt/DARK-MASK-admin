@@ -281,6 +281,8 @@ class FirebaseAdminDatabaseClient(private val context: Context) : AdminDatabaseC
       var settings = StoreSettings()
       var paymentSettings = PaymentSettings()
       var paymentRequests = emptyList<PaymentRequest>()
+      var paymentRequestsSynced = false
+      var paymentRequestsError: String? = null
       var protectedUrls = emptyMap<String, String>()
       var systemConfig = MainAiSystemConfig()
       var systemConfigSynced = false
@@ -306,6 +308,8 @@ class FirebaseAdminDatabaseClient(private val context: Context) : AdminDatabaseC
                     storeSettings = settings,
                     paymentSettings = paymentSettings,
                     paymentRequests = paymentRequests.sortedByDescending { it.requestedAt },
+                    paymentRequestsSynced = paymentRequestsSynced,
+                    paymentRequestsError = paymentRequestsError,
                     protectedDownloadUrls = protectedUrls,
                     systemConfig = systemConfig,
                     systemConfigSynced = systemConfigSynced,
@@ -403,10 +407,19 @@ class FirebaseAdminDatabaseClient(private val context: Context) : AdminDatabaseC
             val map = child.value as? Map<*, *> ?: return@mapNotNull null
             PaymentRequest.fromMap(child.key.orEmpty(), map)
           }
+          paymentRequestsSynced = true
+          paymentRequestsError = null
           emitSnapshot()
         }
 
         override fun onCancelled(error: DatabaseError) {
+          paymentRequestsSynced = false
+          paymentRequestsError = if (error.code == DatabaseError.PERMISSION_DENIED) {
+            "Permission denied on /paymentRequests. Publish updated database.rules.json in Firebase Console → Realtime Database → Rules."
+          } else {
+            "/paymentRequests: ${error.message.ifBlank { "Realtime Database sync error." }}"
+          }
+          Log.e(TAG, paymentRequestsError!!)
           emitSnapshot()
         }
       }
