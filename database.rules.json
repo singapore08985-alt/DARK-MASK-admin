@@ -37,6 +37,20 @@
     "recentChanges": {
       ".read": "auth != null && auth.uid === 'N5ey5hz8abSKpLmhqGWFAeTwika2'",
       ".write": "auth != null && auth.uid === 'N5ey5hz8abSKpLmhqGWFAeTwika2'"
+    },
+
+    "systemConfig": {
+      ".read": true,
+      ".write": "auth != null && auth.uid === 'N5ey5hz8abSKpLmhqGWFAeTwika2'",
+      "maintenance": {
+        ".validate": "newData.hasChild('enabled') && newData.child('enabled').isBoolean()"
+      },
+      "branding": {
+        ".validate": "(!newData.child('logoUrl').exists() || newData.child('logoUrl').val() === '' || newData.child('logoUrl').val().matches(/^https:\\/\\/.+/)) && (!newData.child('iconUrl').exists() || newData.child('iconUrl').val() === '' || newData.child('iconUrl').val().matches(/^https:\\/\\/.+/))"
+      },
+      "update": {
+        ".validate": "(!newData.child('apkDownloadUrl').exists() || newData.child('apkDownloadUrl').val() === '' || newData.child('apkDownloadUrl').val().matches(/^https:\\/\\/.+/))"
+      }
     }
   }
 }

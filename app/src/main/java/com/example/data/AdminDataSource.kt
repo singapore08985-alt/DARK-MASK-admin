@@ -1,5 +1,6 @@
 package com.example.data
 
+import com.darkmask.core.MainAiSystemConfig
 import com.darkmask.core.RecentChange
 import com.darkmask.core.StoreApp
 import com.darkmask.core.StoreCategory
@@ -19,6 +20,9 @@ data class AdminDatabaseSnapshot(
     val featuredIds: Set<String> = emptySet(),
     val categories: List<StoreCategory> = emptyList(),
     val storeSettings: StoreSettings = StoreSettings(),
+    val systemConfig: MainAiSystemConfig = MainAiSystemConfig(),
+    val systemConfigSynced: Boolean = false,
+    val systemConfigError: String? = null,
     val recentChanges: List<RecentChange> = emptyList()
 )
 
@@ -36,4 +40,6 @@ interface AdminDatabaseClient {
   val configurationError: String? get() = null
   fun observeSnapshot(): Flow<Result<AdminDatabaseSnapshot>>
   suspend fun applyMultiPathUpdate(updates: Map<String, Any?>): Result<Unit>
+  suspend fun fetchSystemConfig(): Result<MainAiSystemConfig> =
+      Result.success(MainAiSystemConfig())
 }

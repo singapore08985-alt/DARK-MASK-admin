@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import android.util.Log
 import com.darkmask.core.DarkMaskConstants
+import com.darkmask.core.MainAiSystemConfig
 import com.darkmask.core.RecentChange
 import com.darkmask.core.StoreApp
 import com.darkmask.core.StoreCategory
@@ -276,6 +277,9 @@ class FirebaseAdminDatabaseClient(private val context: Context) : AdminDatabaseC
       var featured = emptySet<String>()
       var categories = emptyList<StoreCategory>()
       var settings = StoreSettings()
+      var systemConfig = MainAiSystemConfig()
+      var systemConfigSynced = false
+      var systemConfigError: String? = null
       var changes = emptyList<RecentChange>()
 
       fun emitSnapshot() {
@@ -287,6 +291,9 @@ class FirebaseAdminDatabaseClient(private val context: Context) : AdminDatabaseC
                     featuredIds = featured,
                     categories = categories.sortedBy { it.name.lowercase() },
                     storeSettings = settings,
+                    systemConfig = systemConfig,
+                    systemConfigSynced = systemConfigSynced,
+                    systemConfigError = systemConfigError,
                     recentChanges = changes.sortedByDescending { it.timestamp }.take(40)
                 )
             )
@@ -314,6 +321,7 @@ class FirebaseAdminDatabaseClient(private val context: Context) : AdminDatabaseC
       val featuredRef = database.getReference(DarkMaskConstants.NODE_FEATURED_APPS)
       val categoriesRef = database.getReference(DarkMaskConstants.NODE_CATEGORIES)
       val settingsRef = database.getReference(DarkMaskConstants.NODE_STORE_SETTINGS)
+      val systemConfigRef = database.getReference(DarkMaskConstants.NODE_SYSTEM_CONFIG)
       val changesRef = database.getReference(DarkMaskConstants.NODE_RECENT_CHANGES)
 
       val draftListener = makeListener(DarkMaskConstants.NODE_DRAFT_APPS) { snap ->
@@ -341,6 +349,24 @@ class FirebaseAdminDatabaseClient(private val context: Context) : AdminDatabaseC
         val map = snap.value as? Map<*, *>
         settings = if (map != null) StoreSettings.fromMap(map) else StoreSettings()
       }
+      val systemConfigListener = object : ValueEventListener {
+        override fun onDataChange(snapshot: DataSnapshot) {
+          systemConfig = MainAiSystemConfig.fromMap(snapshot.value as? Map<*, *>)
+          systemConfigSynced = true
+          systemConfigError = null
+          emitSnapshot()
+        }
+
+        override fun onCancelled(error: DatabaseError) {
+          systemConfigSynced = false
+          systemConfigError = if (error.code == DatabaseError.PERMISSION_DENIED) {
+            "Permission denied on /systemConfig. Publish the updated database.rules.json in Firebase Console → Realtime Database → Rules."
+          } else {
+            "/systemConfig: ${error.message.ifBlank { "Realtime Database sync error." }}"
+          }
+          emitSnapshot()
+        }
+      }
       val changesListener = makeListener(DarkMaskConstants.NODE_RECENT_CHANGES) { snap ->
         changes = snap.children.mapNotNull { child ->
           val map = child.value as? Map<*, *> ?: return@mapNotNull null
@@ -353,6 +379,7 @@ class FirebaseAdminDatabaseClient(private val context: Context) : AdminDatabaseC
       featuredRef.addValueEventListener(featuredListener)
       categoriesRef.addValueEventListener(categoriesListener)
       settingsRef.addValueEventListener(settingsListener)
+      systemConfigRef.addValueEventListener(systemConfigListener)
       changesRef.addValueEventListener(changesListener)
 
       awaitClose {
@@ -361,6 +388,7 @@ class FirebaseAdminDatabaseClient(private val context: Context) : AdminDatabaseC
         featuredRef.removeEventListener(featuredListener)
         categoriesRef.removeEventListener(categoriesListener)
         settingsRef.removeEventListener(settingsListener)
+        systemConfigRef.removeEventListener(systemConfigListener)
         changesRef.removeEventListener(changesListener)
       }
     }
@@ -386,6 +414,34 @@ class FirebaseAdminDatabaseClient(private val context: Context) : AdminDatabaseC
                 "Permission denied by Firebase Security Rules. Only the authorized owner UID can modify data."
               } else {
                 ex?.localizedMessage ?: "Failed to update Firebase Realtime Database."
+              }
+              continuation.resume(Result.failure(IllegalStateException(message)))
+            }
+          }
+    }
+  }
+
+  override suspend fun fetchSystemConfig(): Result<MainAiSystemConfig> {
+    val database = databaseOrNull()
+        ?: return Result.failure(
+            IllegalStateException(
+                DarkMaskFirebaseInitializer.lastInitError
+                    ?: "Firebase is not configured for ${DarkMaskConstants.FIREBASE_PROJECT_ID}."
+            )
+        )
+    return suspendCancellableCoroutine { continuation ->
+      database.getReference(DarkMaskConstants.NODE_SYSTEM_CONFIG).get()
+          .addOnCompleteListener { task ->
+            if (!continuation.isActive) return@addOnCompleteListener
+            if (task.isSuccessful) {
+              val map = task.result?.value as? Map<*, *>
+              continuation.resume(Result.success(MainAiSystemConfig.fromMap(map)))
+            } else {
+              val ex = task.exception
+              val message = if (ex?.message?.contains("Permission denied", ignoreCase = true) == true) {
+                "Permission denied on /systemConfig. Publish the updated database.rules.json in Firebase Console."
+              } else {
+                ex?.localizedMessage ?: "Failed to refresh /systemConfig from Firebase."
               }
               continuation.resume(Result.failure(IllegalStateException(message)))
             }

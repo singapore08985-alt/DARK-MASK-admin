@@ -22,8 +22,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AddCircle
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.CurrencyRupee
 import androidx.compose.material.icons.rounded.EditNote
@@ -86,7 +88,9 @@ fun DashboardScreen(
     onRetrySync: () -> Unit,
     onNavigate: (AdminDestination) -> Unit,
     onNewApp: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    aiMaintenanceEnabled: Boolean = false,
+    aiConfigSynced: Boolean = false
 ) {
   val statusTint = when (metrics.storeStatus) {
     StoreStatus.OPEN -> EmeraldGlow
@@ -215,6 +219,82 @@ fun DashboardScreen(
     }
 
     item {
+      val aiAccent = if (aiMaintenanceEnabled) AmberGlow else ElectricBlue
+      GlassCard(
+          modifier = Modifier
+              .fillMaxWidth()
+              .testTag("dashboard_ai_control_card"),
+          accentBrush = Brush.linearGradient(
+              listOf(
+                  if (aiMaintenanceEnabled) AmberGlow.copy(alpha = 0.75f) else NeonPurple.copy(alpha = 0.7f),
+                  ElectricBlue.copy(alpha = 0.6f)
+              )
+          ),
+          contentPadding = PaddingValues(16.dp),
+          onClick = { onNavigate(AdminDestination.AI_CONTROL) }
+      ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+          Box(
+              modifier = Modifier
+                  .size(44.dp)
+                  .clip(RoundedCornerShape(14.dp))
+                  .background(aiAccent.copy(alpha = 0.16f)),
+              contentAlignment = Alignment.Center
+          ) {
+            Icon(
+                imageVector = Icons.Rounded.AutoAwesome,
+                contentDescription = "Main AI Control Center",
+                tint = aiAccent,
+                modifier = Modifier.size(24.dp)
+            )
+          }
+          Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+              Text(
+                  text = "Main AI Control Center",
+                  style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                  color = TextPrimary,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis
+              )
+            }
+            Spacer(Modifier.height(4.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+              NeonBadge(
+                  text = if (aiMaintenanceEnabled) "Maintenance ON" else "Operational",
+                  color = if (aiMaintenanceEnabled) AmberGlow else EmeraldGlow,
+                  dot = true
+              )
+              if (aiConfigSynced) {
+                Text(
+                    text = "Synced",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ElectricBlueSoft
+                )
+              }
+            }
+          }
+          Icon(
+              imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+              contentDescription = "Open Main AI Control Center",
+              tint = ElectricBlueSoft,
+              modifier = Modifier.size(22.dp)
+          )
+        }
+      }
+    }
+
+    item {
       Text(
           text = "Live Command Metrics",
           style = MaterialTheme.typography.titleLarge,
@@ -259,6 +339,15 @@ fun DashboardScreen(
       )
       Spacer(Modifier.height(10.dp))
       LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+          QuickActionChip(
+              label = "AI Control",
+              icon = Icons.Rounded.AutoAwesome,
+              accent = ElectricBlue,
+              onClick = { onNavigate(AdminDestination.AI_CONTROL) },
+              testTag = "quick_ai_control"
+          )
+        }
         item {
           QuickActionChip(
               label = "Add New App",

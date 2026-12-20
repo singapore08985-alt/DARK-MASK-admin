@@ -3,6 +3,9 @@ package com.example.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.darkmask.core.AiBrandingConfig
+import com.darkmask.core.AiMaintenanceConfig
+import com.darkmask.core.AiUpdateConfig
 import com.darkmask.core.StoreApp
 import com.darkmask.core.StoreCategory
 import com.darkmask.core.StoreSettings
@@ -20,6 +23,7 @@ import kotlinx.coroutines.launch
 
 enum class AdminDestination(val route: String, val label: String) {
   DASHBOARD("dashboard", "Dashboard"),
+  AI_CONTROL("ai_control", "AI Control"),
   APPS("apps", "Apps"),
   PRICING("pricing", "Pricing"),
   CATEGORIES("categories", "Categories"),
@@ -33,6 +37,19 @@ sealed interface AdminSessionState {
   data class Authorized(val email: String, val uid: String) : AdminSessionState
 }
 
+enum class AiControlSection {
+  MAINTENANCE,
+  BRANDING,
+  UPDATE,
+  REFRESH
+}
+
+data class AiControlFeedback(
+    val section: AiControlSection? = null,
+    val message: String? = null,
+    val isError: Boolean = false
+)
+
 data class AdminUiState(
     val session: AdminSessionState = AdminSessionState.SignedOut,
     val isFirebaseConfigured: Boolean = true,
@@ -42,6 +59,8 @@ data class AdminUiState(
     val metrics: DashboardMetrics = DashboardMetrics(),
     val isLoadingData: Boolean = false,
     val isBusy: Boolean = false,
+    val busyAiSection: AiControlSection? = null,
+    val aiFeedback: AiControlFeedback = AiControlFeedback(),
     val syncError: String? = null,
     val snackbarMessage: String? = null,
     val activeTab: AdminDestination = AdminDestination.DASHBOARD
@@ -234,6 +253,152 @@ class AdminViewModel(
 
   fun saveStoreSettings(settings: StoreSettings) = runAction("Store settings synced live") {
     repository.saveStoreSettings(settings)
+  }
+
+  fun clearAiFeedback() {
+    _uiState.update { it.copy(aiFeedback = AiControlFeedback()) }
+  }
+
+  fun refreshSystemConfig() {
+    viewModelScope.launch {
+      _uiState.update {
+        it.copy(
+            busyAiSection = AiControlSection.REFRESH,
+            aiFeedback = AiControlFeedback()
+        )
+      }
+      repository.refreshSystemConfig().fold(
+          onSuccess = { fresh ->
+            _uiState.update { state ->
+              state.copy(
+                  busyAiSection = null,
+                  snapshot = state.snapshot.copy(
+                      systemConfig = fresh,
+                      systemConfigSynced = true,
+                      systemConfigError = null
+                  ),
+                  aiFeedback = AiControlFeedback(
+                      section = AiControlSection.REFRESH,
+                      message = "Live /systemConfig refreshed from Firebase.",
+                      isError = false
+                  ),
+                  snackbarMessage = "Main AI settings refreshed"
+              )
+            }
+          },
+          onFailure = { error ->
+            val msg = error.message ?: "Failed to refresh /systemConfig."
+            _uiState.update { state ->
+              state.copy(
+                  busyAiSection = null,
+                  snapshot = state.snapshot.copy(
+                      systemConfigSynced = false,
+                      systemConfigError = msg
+                  ),
+                  aiFeedback = AiControlFeedback(
+                      section = AiControlSection.REFRESH,
+                      message = msg,
+                      isError = true
+                  ),
+                  snackbarMessage = msg
+              )
+            }
+          }
+      )
+    }
+  }
+
+  fun saveAiMaintenance(config: AiMaintenanceConfig) = runAiAction(
+      section = AiControlSection.MAINTENANCE,
+      successMessage = if (config.enabled) {
+        "Full AI maintenance ENABLED live in Firebase."
+      } else {
+        "Main AI maintenance settings saved (Operational)."
+      },
+      block = { repository.saveAiMaintenance(config) },
+      onSuccessApply = { saved, snap ->
+        snap.copy(
+            systemConfig = snap.systemConfig.copy(maintenance = saved),
+            systemConfigSynced = true,
+            systemConfigError = null
+        )
+      }
+  )
+
+  fun saveAiBranding(config: AiBrandingConfig) = runAiAction(
+      section = AiControlSection.BRANDING,
+      successMessage = "Main AI branding synced live to Firebase.",
+      block = { repository.saveAiBranding(config) },
+      onSuccessApply = { saved, snap ->
+        snap.copy(
+            systemConfig = snap.systemConfig.copy(branding = saved),
+            systemConfigSynced = true,
+            systemConfigError = null
+        )
+      }
+  )
+
+  fun saveAiUpdate(config: AiUpdateConfig) = runAiAction(
+      section = AiControlSection.UPDATE,
+      successMessage = "Main AI update settings synced live to Firebase.",
+      block = { repository.saveAiUpdate(config) },
+      onSuccessApply = { saved, snap ->
+        snap.copy(
+            systemConfig = snap.systemConfig.copy(update = saved),
+            systemConfigSynced = true,
+            systemConfigError = null
+        )
+      }
+  )
+
+  private fun <T> runAiAction(
+      section: AiControlSection,
+      successMessage: String,
+      block: suspend () -> Result<T>,
+      onSuccessApply: (T, AdminDatabaseSnapshot) -> AdminDatabaseSnapshot
+  ) {
+    viewModelScope.launch {
+      _uiState.update {
+        it.copy(
+            isBusy = true,
+            busyAiSection = section,
+            aiFeedback = AiControlFeedback()
+        )
+      }
+      val result = block()
+      result.fold(
+          onSuccess = { saved ->
+            _uiState.update { state ->
+              state.copy(
+                  isBusy = false,
+                  busyAiSection = null,
+                  snapshot = onSuccessApply(saved, state.snapshot),
+                  aiFeedback = AiControlFeedback(
+                      section = section,
+                      message = successMessage,
+                      isError = false
+                  ),
+                  snackbarMessage = successMessage
+              )
+            }
+          },
+          onFailure = { error ->
+            val msg = error.message ?: "Failed to update /systemConfig in Firebase."
+            _uiState.update { state ->
+              state.copy(
+                  isBusy = false,
+                  busyAiSection = null,
+                  aiFeedback = AiControlFeedback(
+                      section = section,
+                      message = msg,
+                      isError = true
+                  ),
+                  snackbarMessage = msg
+              )
+            }
+          }
+      )
+    }
   }
 
   private fun <T> runAction(successMessage: String, block: suspend () -> Result<T>) {

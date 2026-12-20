@@ -22,12 +22,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.CurrencyRupee
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.CurrencyRupee
 import androidx.compose.material.icons.rounded.Dashboard
@@ -68,6 +70,7 @@ import com.darkmask.core.StoreApp
 import com.example.R
 import com.example.ui.components.CyberAtmosphereBackground
 import com.example.ui.screens.AdminAuthScreen
+import com.example.ui.screens.AiControlCenterScreen
 import com.example.ui.screens.AppEditorBottomSheet
 import com.example.ui.screens.AppsScreen
 import com.example.ui.screens.CategoriesScreen
@@ -165,12 +168,20 @@ private fun AuthorizedAdminShell(
           },
           bottomBar = {
             if (!isWide) {
+              val compactTabs = listOf(
+                  AdminDestination.DASHBOARD,
+                  AdminDestination.AI_CONTROL,
+                  AdminDestination.APPS,
+                  AdminDestination.PRICING,
+                  AdminDestination.STORE
+              )
               NavigationBar(
                   containerColor = ObsidianSurface.copy(alpha = 0.94f),
                   tonalElevation = 0.dp
               ) {
-                AdminDestination.entries.forEach { dest ->
-                  val selected = state.activeTab == dest
+                compactTabs.forEach { dest ->
+                  val selected = state.activeTab == dest ||
+                      (dest == AdminDestination.STORE && state.activeTab == AdminDestination.CATEGORIES)
                   NavigationBarItem(
                       selected = selected,
                       onClick = { viewModel.selectTab(dest) },
@@ -298,6 +309,8 @@ private fun AuthorizedAdminShell(
                     metrics = state.metrics,
                     recentChanges = state.snapshot.recentChanges,
                     syncError = state.syncError,
+                    aiMaintenanceEnabled = state.snapshot.systemConfig.maintenance.enabled,
+                    aiConfigSynced = state.snapshot.systemConfigSynced,
                     isWideScreen = isWide,
                     onRetrySync = viewModel::retrySync,
                     onNavigate = viewModel::selectTab,
@@ -305,6 +318,17 @@ private fun AuthorizedAdminShell(
                       appBeingEdited = null
                       showAppEditor = true
                     }
+                )
+                AdminDestination.AI_CONTROL -> AiControlCenterScreen(
+                    systemConfig = state.snapshot.systemConfig,
+                    isSynced = state.snapshot.systemConfigSynced,
+                    syncError = state.snapshot.systemConfigError,
+                    busySection = state.busyAiSection,
+                    feedback = state.aiFeedback,
+                    onRefresh = viewModel::refreshSystemConfig,
+                    onSaveMaintenance = viewModel::saveAiMaintenance,
+                    onSaveBranding = viewModel::saveAiBranding,
+                    onSaveUpdate = viewModel::saveAiUpdate
                 )
                 AdminDestination.APPS -> AppsScreen(
                     publishedApps = state.snapshot.publishedApps,
@@ -340,7 +364,8 @@ private fun AuthorizedAdminShell(
                     settings = state.snapshot.storeSettings,
                     publishedApps = state.snapshot.publishedApps,
                     onSaveSettings = viewModel::saveStoreSettings,
-                    onToggleFeatured = viewModel::toggleFeatured
+                    onToggleFeatured = viewModel::toggleFeatured,
+                    onOpenCategories = { viewModel.selectTab(AdminDestination.CATEGORIES) }
                 )
               }
             }
@@ -367,6 +392,7 @@ private fun AuthorizedAdminShell(
 
 private fun AdminDestination.icon(selected: Boolean): ImageVector = when (this) {
   AdminDestination.DASHBOARD -> if (selected) Icons.Rounded.Dashboard else Icons.Outlined.Dashboard
+  AdminDestination.AI_CONTROL -> if (selected) Icons.Rounded.AutoAwesome else Icons.Outlined.AutoAwesome
   AdminDestination.APPS -> if (selected) Icons.Rounded.Apps else Icons.Outlined.Apps
   AdminDestination.PRICING -> if (selected) Icons.Rounded.CurrencyRupee else Icons.Outlined.CurrencyRupee
   AdminDestination.CATEGORIES -> if (selected) Icons.Rounded.Category else Icons.Outlined.Category

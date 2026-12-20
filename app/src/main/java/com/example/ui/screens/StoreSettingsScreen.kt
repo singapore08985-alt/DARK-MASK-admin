@@ -18,8 +18,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -65,7 +67,8 @@ fun StoreSettingsScreen(
     publishedApps: List<StoreApp>,
     onSaveSettings: (StoreSettings) -> Unit,
     onToggleFeatured: (StoreApp, Boolean) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenCategories: (() -> Unit)? = null
 ) {
   var storeName by remember { mutableStateOf(settings.storeName) }
   var storeLogoUrl by remember { mutableStateOf(settings.storeLogoUrl) }
@@ -254,6 +257,27 @@ fun StoreSettingsScreen(
               .fillMaxWidth()
               .testTag("save_store_settings_button")
       )
+    }
+
+    if (onOpenCategories != null) {
+      item {
+        OutlinedButton(
+            onClick = onOpenCategories,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("open_categories_button")
+        ) {
+          Icon(
+              imageVector = Icons.Rounded.Category,
+              contentDescription = null,
+              tint = ElectricBlue,
+              modifier = Modifier.size(18.dp)
+          )
+          Spacer(Modifier.size(8.dp))
+          Text("Manage App Categories", color = TextPrimary)
+        }
+      }
     }
 
     item {

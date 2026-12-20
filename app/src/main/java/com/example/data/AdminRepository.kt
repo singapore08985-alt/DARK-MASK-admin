@@ -1,6 +1,10 @@
 package com.example.data
 
+import com.darkmask.core.AiBrandingConfig
+import com.darkmask.core.AiMaintenanceConfig
+import com.darkmask.core.AiUpdateConfig
 import com.darkmask.core.DarkMaskConstants
+import com.darkmask.core.MainAiSystemConfig
 import com.darkmask.core.RecentChange
 import com.darkmask.core.StoreApp
 import com.darkmask.core.StoreCategory
@@ -304,6 +308,94 @@ class AdminRepository(
     )
     updates[changePath] = changeMap
 
+    return dbClient.applyMultiPathUpdate(updates).map { normalized }
+  }
+
+  suspend fun refreshSystemConfig(): Result<MainAiSystemConfig> {
+    requireOwnerUid().getOrElse { return Result.failure(it) }
+    return dbClient.fetchSystemConfig()
+  }
+
+  suspend fun saveAiMaintenance(rawConfig: AiMaintenanceConfig): Result<AiMaintenanceConfig> {
+    val uid = requireOwnerUid().getOrElse { return Result.failure(it) }
+    val normalized = rawConfig.copy(
+        title = rawConfig.title.trim(),
+        description = rawConfig.description.trim(),
+        estimatedReopenAt = rawConfig.estimatedReopenAt.trim(),
+        statusLabel = rawConfig.statusLabel.trim().ifBlank {
+          if (rawConfig.enabled) "Under Maintenance" else "Operational"
+        },
+        updatedAt = clock(),
+        updatedByUid = uid
+    )
+    val error = StoreValidators.validateAiMaintenance(normalized)
+    if (error != null) return Result.failure(IllegalArgumentException(error))
+
+    val updates = linkedMapOf<String, Any?>()
+    updates.putAll(normalized.toFieldUpdates())
+    val (changePath, changeMap) = changeEntry(
+        if (normalized.enabled) "AI_MAINTENANCE_ON" else "AI_MAINTENANCE_OFF",
+        DarkMaskConstants.DEFAULT_AI_NAME,
+        if (normalized.enabled) "Full AI maintenance ENABLED (${normalized.statusLabel})" else "Full AI operational",
+        uid
+    )
+    updates[changePath] = changeMap
+    return dbClient.applyMultiPathUpdate(updates).map { normalized }
+  }
+
+  suspend fun saveAiBranding(rawConfig: AiBrandingConfig): Result<AiBrandingConfig> {
+    val uid = requireOwnerUid().getOrElse { return Result.failure(it) }
+    val normalized = rawConfig.copy(
+        appName = rawConfig.appName.trim(),
+        tagline = rawConfig.tagline.trim(),
+        logoUrl = rawConfig.logoUrl.trim(),
+        iconUrl = rawConfig.iconUrl.trim(),
+        updatedAt = clock(),
+        updatedByUid = uid
+    )
+    val error = StoreValidators.validateAiBranding(normalized)
+    if (error != null) return Result.failure(IllegalArgumentException(error))
+
+    val updates = linkedMapOf<String, Any?>()
+    updates.putAll(normalized.toFieldUpdates())
+    val (changePath, changeMap) = changeEntry(
+        "AI_BRANDING_UPDATE",
+        normalized.appName,
+        "Updated main AI branding",
+        uid
+    )
+    updates[changePath] = changeMap
+    return dbClient.applyMultiPathUpdate(updates).map { normalized }
+  }
+
+  suspend fun saveAiUpdate(rawConfig: AiUpdateConfig): Result<AiUpdateConfig> {
+    val uid = requireOwnerUid().getOrElse { return Result.failure(it) }
+    val normalized = rawConfig.copy(
+        latestVersion = rawConfig.latestVersion.trim(),
+        title = rawConfig.title.trim(),
+        description = rawConfig.description.trim(),
+        releaseNotes = rawConfig.releaseNotes.trim(),
+        apkDownloadUrl = rawConfig.apkDownloadUrl.trim(),
+        updatedAt = clock(),
+        updatedByUid = uid
+    )
+    val error = StoreValidators.validateAiUpdate(normalized)
+    if (error != null) return Result.failure(IllegalArgumentException(error))
+
+    val updates = linkedMapOf<String, Any?>()
+    updates.putAll(normalized.toFieldUpdates())
+    val detail = buildString {
+      append("v${normalized.latestVersion.ifBlank { "—" }}")
+      if (normalized.forceUpdate) append(" • FORCE")
+      else if (normalized.notifyEnabled) append(" • NOTIFY")
+    }
+    val (changePath, changeMap) = changeEntry(
+        "AI_UPDATE_CONFIG",
+        DarkMaskConstants.DEFAULT_AI_NAME,
+        detail,
+        uid
+    )
+    updates[changePath] = changeMap
     return dbClient.applyMultiPathUpdate(updates).map { normalized }
   }
 

@@ -92,6 +92,48 @@ object StoreValidators {
     return !uid.isNullOrBlank() && uid == DarkMaskConstants.AUTHORIZED_ADMIN_UID
   }
 
+  fun validateAiMaintenance(config: AiMaintenanceConfig): String? {
+    if (config.title.trim().length < 2) {
+      return "Maintenance title must be at least 2 characters."
+    }
+    if (config.statusLabel.trim().length < 2) {
+      return "Status label must be at least 2 characters."
+    }
+    if (config.enabled && config.description.trim().isEmpty()) {
+      return "Add a brief maintenance description for users before enabling."
+    }
+    return null
+  }
+
+  fun validateAiBranding(config: AiBrandingConfig): String? {
+    if (config.appName.trim().length < 2) {
+      return "Main AI name must be at least 2 characters."
+    }
+    if (!isValidOptionalHttpsUrl(config.logoUrl)) {
+      return "Logo URL must be a valid https:// link."
+    }
+    if (!isValidOptionalHttpsUrl(config.iconUrl)) {
+      return "Icon URL must be a valid https:// link."
+    }
+    return null
+  }
+
+  fun validateAiUpdate(config: AiUpdateConfig): String? {
+    if ((config.notifyEnabled || config.forceUpdate) && config.latestVersion.trim().isEmpty()) {
+      return "Latest version is required when update notifications or force update are enabled."
+    }
+    if ((config.notifyEnabled || config.forceUpdate) && config.title.trim().length < 2) {
+      return "Update title is required when update notifications or force update are enabled."
+    }
+    if ((config.notifyEnabled || config.forceUpdate) && !isValidRequiredHttpsUrl(config.apkDownloadUrl)) {
+      return "A valid https:// APK download URL is required when update notifications or force update are enabled."
+    }
+    if (!config.notifyEnabled && !config.forceUpdate && !isValidOptionalHttpsUrl(config.apkDownloadUrl)) {
+      return "APK download URL must start with https://."
+    }
+    return null
+  }
+
   fun presetPlans(
       day1Price: Double = 29.0,
       day7Price: Double = 149.0,

@@ -13,6 +13,10 @@ object DarkMaskConstants {
   const val NODE_STORE_SETTINGS = "storeSettings"
   const val NODE_FEATURED_APPS = "featuredApps"
   const val NODE_RECENT_CHANGES = "recentChanges"
+  const val NODE_SYSTEM_CONFIG = "systemConfig"
+  const val SUBNODE_MAINTENANCE = "maintenance"
+  const val SUBNODE_BRANDING = "branding"
+  const val SUBNODE_UPDATE = "update"
 
   const val CURRENCY_CODE = "INR"
   const val CURRENCY_SYMBOL = "₹"
@@ -23,4 +27,6 @@ object DarkMaskConstants {
   const val DEFAULT_STORE_NAME = "Infotech Success App Store"
   const val DEFAULT_STORE_DESCRIPTION =
       "Official DARK MASK AI distribution hub for verified Android apps and digital tools."
+  const val DEFAULT_AI_NAME = "DARK MASK AI"
+  const val DEFAULT_AI_TAGLINE = "Intelligent Assistant & Cyber Workspace"
 }
