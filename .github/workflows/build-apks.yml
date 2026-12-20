@@ -71,15 +71,17 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Decode google-services.json (optional secrets)
+      - name: Decode and require google-services.json for Admin APK
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
           PUBLIC_GOOGLE_SERVICES_JSON: ${{ secrets.PUBLIC_GOOGLE_SERVICES_JSON }}
         run: |
           if [ -n "$GOOGLE_SERVICES_JSON" ]; then
             printf '%s' "$GOOGLE_SERVICES_JSON" | base64 --decode > app/google-services.json
-          elif [ ! -f app/google-services.json ]; then
-            echo "::warning::app/google-services.json is missing! Commit app/google-services.json or set the GOOGLE_SERVICES_JSON secret so Admin Firebase Login works."
+          fi
+          if [ ! -s app/google-services.json ]; then
+            echo "::error::app/google-services.json is missing! Commit app/google-services.json or set the GOOGLE_SERVICES_JSON (base64) repository secret."
+            exit 1
           fi
           if [ -n "$PUBLIC_GOOGLE_SERVICES_JSON" ]; then
             printf '%s' "$PUBLIC_GOOGLE_SERVICES_JSON" | base64 --decode > publicstore/google-services.json
@@ -96,6 +98,16 @@ jobs:
 
       - name: Build DARK MASK AI Admin APK (:app)
         run: ./gradlew :app:assembleDebug
+
+      - name: Verify Firebase config is bundled inside Admin APK
+        run: |
+          AAPT2=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name aapt2 | sort | tail -1)
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          DUMP=$("$AAPT2" dump resources "$APK")
+          echo "$DUMP" | grep -q "string/google_app_id"
+          echo "$DUMP" | grep -q "dark-mask-ai-r"
+          echo "$DUMP" | grep -q "https://dark-mask-ai-r-default-rtdb.firebaseio.com"
+          echo "Verified Firebase config resources inside $APK."
 
       - name: Build DARK MASK AI Public App Store APK (:publicstore)
         run: ./gradlew :publicstore:assembleDebug

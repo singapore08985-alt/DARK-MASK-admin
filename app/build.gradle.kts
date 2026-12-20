@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.darkmask.admwxq"
     minSdk = 24
     targetSdk = 37
-    versionCode = 3
-    versionName = "1.2"
+    versionCode = 4
+    versionName = "1.3"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -97,7 +97,45 @@ secrets {
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
 }
 
-googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
+googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.ERROR }
+
+abstract class VerifyGoogleServicesTask : DefaultTask() {
+  @get:InputFile
+  @get:Optional
+  abstract val googleServicesJson: RegularFileProperty
+
+  @TaskAction
+  fun verify() {
+    val file = googleServicesJson.orNull?.asFile
+    if (file == null || !file.exists() || file.length() == 0L) {
+      throw GradleException(
+          "Missing app/google-services.json! Place your Firebase google-services.json for " +
+              "dark-mask-ai-r (com.aistudio.darkmask.admwxq) in app/google-services.json."
+      )
+    }
+    val text = file.readText(Charsets.UTF_8)
+    if (!text.contains("\"project_id\": \"dark-mask-ai-r\"") &&
+        !text.contains("\"project_id\":\"dark-mask-ai-r\"")) {
+      throw GradleException("app/google-services.json does not target project_id 'dark-mask-ai-r'.")
+    }
+    if (!text.contains("\"package_name\": \"com.aistudio.darkmask.admwxq\"") &&
+        !text.contains("\"package_name\":\"com.aistudio.darkmask.admwxq\"")) {
+      throw GradleException(
+          "app/google-services.json does not contain package_name 'com.aistudio.darkmask.admwxq'."
+      )
+    }
+  }
+}
+
+val verifyAdminGoogleServices = tasks.register<VerifyGoogleServicesTask>("verifyAdminGoogleServices") {
+  googleServicesJson.set(layout.projectDirectory.file("google-services.json"))
+}
+
+tasks.configureEach {
+  if (name == "processDebugGoogleServices" || name == "processReleaseGoogleServices") {
+    dependsOn(verifyAdminGoogleServices)
+  }
+}
 
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.

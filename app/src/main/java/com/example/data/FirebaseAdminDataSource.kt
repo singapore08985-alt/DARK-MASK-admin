@@ -8,6 +8,8 @@ import com.darkmask.core.StoreApp
 import com.darkmask.core.StoreCategory
 import com.darkmask.core.StoreSettings
 import com.darkmask.core.StoreValidators
+import com.example.BuildConfig
+import com.example.R
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
@@ -28,14 +30,79 @@ private const val TAG = "DarkMaskFirebase"
 
 /**
  * Ensures FirebaseApp is initialized using the generated google-services.json
- * resources, with an explicit resource-backed FirebaseOptions fallback so
- * initialization succeeds even if ContentProvider auto-init did not run.
+ * resources, with explicit fallbacks using both FirebaseOptions.fromResource
+ * and direct compile-time R.string IDs so initialization succeeds reliably
+ * even if FirebaseInitProvider or StringResourceValueReader fails on a device.
  */
 object DarkMaskFirebaseInitializer {
 
   @Volatile
   var lastInitError: String? = null
     private set
+
+  private fun safeString(context: Context, resId: Int): String? {
+    if (resId == 0) return null
+    return try {
+      context.resources.getString(resId).takeIf { it.isNotBlank() }
+    } catch (_: Throwable) {
+      null
+    }
+  }
+
+  private fun lookupStringByName(context: Context, appContext: Context, name: String): String? {
+    val candidates = linkedSetOf(
+        appContext.packageName,
+        context.packageName,
+        BuildConfig.APPLICATION_ID,
+        R::class.java.`package`?.name.orEmpty()
+    ).filter { it.isNotBlank() }
+    for (pkg in candidates) {
+      val id = appContext.resources.getIdentifier(name, "string", pkg)
+      if (id != 0) {
+        safeString(appContext, id)?.let { return it }
+      }
+    }
+    return null
+  }
+
+  /**
+   * Builds [FirebaseOptions] directly from the generated google-services.json
+   * Android resources without depending solely on Play Services' dynamic
+   * StringResourceValueReader lookup.
+   */
+  fun readFirebaseOptionsFromResources(context: Context): FirebaseOptions? {
+    val appContext = context.applicationContext ?: context
+    FirebaseOptions.fromResource(appContext)?.let { return it }
+    if (context !== appContext) {
+      FirebaseOptions.fromResource(context)?.let { return it }
+    }
+
+    val appId = safeString(appContext, R.string.google_app_id)
+        ?: lookupStringByName(context, appContext, "google_app_id")
+    val apiKey = safeString(appContext, R.string.google_api_key)
+        ?: lookupStringByName(context, appContext, "google_api_key")
+    val projectId = safeString(appContext, R.string.project_id)
+        ?: lookupStringByName(context, appContext, "project_id")
+    val databaseUrl = safeString(appContext, R.string.firebase_database_url)
+        ?: lookupStringByName(context, appContext, "firebase_database_url")
+    val gcmSenderId = safeString(appContext, R.string.gcm_defaultSenderId)
+        ?: lookupStringByName(context, appContext, "gcm_defaultSenderId")
+    val storageBucket = safeString(appContext, R.string.google_storage_bucket)
+        ?: lookupStringByName(context, appContext, "google_storage_bucket")
+
+    if (appId.isNullOrBlank() || apiKey.isNullOrBlank() || projectId.isNullOrBlank()) {
+      return null
+    }
+
+    val builder = FirebaseOptions.Builder()
+        .setApplicationId(appId)
+        .setApiKey(apiKey)
+        .setProjectId(projectId)
+    if (!databaseUrl.isNullOrBlank()) builder.setDatabaseUrl(databaseUrl)
+    if (!gcmSenderId.isNullOrBlank()) builder.setGcmSenderId(gcmSenderId)
+    if (!storageBucket.isNullOrBlank()) builder.setStorageBucket(storageBucket)
+    return builder.build()
+  }
 
   fun ensureInitialized(context: Context): FirebaseApp? {
     val appContext = context.applicationContext ?: context
@@ -52,15 +119,15 @@ object DarkMaskFirebaseInitializer {
         return defaultInit
       }
 
-      // Fallback directly to generated string resources from app/google-services.json
-      val options = FirebaseOptions.fromResource(appContext)
+      // Direct R.string + multi-package fallback backed by app/google-services.json
+      val options = readFirebaseOptionsFromResources(context)
       if (options != null) {
         val fromOptions = FirebaseApp.initializeApp(appContext, options)
         lastInitError = null
         return fromOptions
       }
 
-      lastInitError = "google-services.json resources (google_app_id / project_id) not found in package ${appContext.packageName}."
+      lastInitError = "google-services.json resources (google_app_id / project_id / google_api_key) not found in package ${appContext.packageName} (appId=${BuildConfig.APPLICATION_ID})."
       Log.e(TAG, lastInitError!!)
       null
     } catch (t: Throwable) {
