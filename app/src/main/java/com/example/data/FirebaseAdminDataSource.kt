@@ -4,6 +4,8 @@ import android.content.Context
 import android.util.Log
 import com.darkmask.core.DarkMaskConstants
 import com.darkmask.core.MainAiSystemConfig
+import com.darkmask.core.PaymentRequest
+import com.darkmask.core.PaymentSettings
 import com.darkmask.core.RecentChange
 import com.darkmask.core.StoreApp
 import com.darkmask.core.StoreCategory
@@ -277,20 +279,34 @@ class FirebaseAdminDatabaseClient(private val context: Context) : AdminDatabaseC
       var featured = emptySet<String>()
       var categories = emptyList<StoreCategory>()
       var settings = StoreSettings()
+      var paymentSettings = PaymentSettings()
+      var paymentRequests = emptyList<PaymentRequest>()
+      var protectedUrls = emptyMap<String, String>()
       var systemConfig = MainAiSystemConfig()
       var systemConfigSynced = false
       var systemConfigError: String? = null
       var changes = emptyList<RecentChange>()
 
       fun emitSnapshot() {
+        val mergedPublished = published.map { app ->
+          val protectedUrl = protectedUrls[app.id].orEmpty()
+          if (app.isPaid && app.apkDownloadUrl.isBlank() && protectedUrl.isNotBlank()) {
+            app.copy(apkDownloadUrl = protectedUrl, hasProtectedDownload = true)
+          } else {
+            app
+          }
+        }
         trySend(
             Result.success(
                 AdminDatabaseSnapshot(
                     draftApps = drafts.sortedByDescending { it.updatedAt },
-                    publishedApps = published.sortedByDescending { it.updatedAt },
+                    publishedApps = mergedPublished.sortedByDescending { it.updatedAt },
                     featuredIds = featured,
                     categories = categories.sortedBy { it.name.lowercase() },
                     storeSettings = settings,
+                    paymentSettings = paymentSettings,
+                    paymentRequests = paymentRequests.sortedByDescending { it.requestedAt },
+                    protectedDownloadUrls = protectedUrls,
                     systemConfig = systemConfig,
                     systemConfigSynced = systemConfigSynced,
                     systemConfigError = systemConfigError,
@@ -321,6 +337,9 @@ class FirebaseAdminDatabaseClient(private val context: Context) : AdminDatabaseC
       val featuredRef = database.getReference(DarkMaskConstants.NODE_FEATURED_APPS)
       val categoriesRef = database.getReference(DarkMaskConstants.NODE_CATEGORIES)
       val settingsRef = database.getReference(DarkMaskConstants.NODE_STORE_SETTINGS)
+      val paymentSettingsRef = database.getReference(DarkMaskConstants.NODE_PAYMENT_SETTINGS)
+      val paymentRequestsRef = database.getReference(DarkMaskConstants.NODE_PAYMENT_REQUESTS)
+      val protectedRef = database.getReference(DarkMaskConstants.NODE_PROTECTED_DOWNLOADS)
       val systemConfigRef = database.getReference(DarkMaskConstants.NODE_SYSTEM_CONFIG)
       val changesRef = database.getReference(DarkMaskConstants.NODE_RECENT_CHANGES)
 
@@ -367,6 +386,46 @@ class FirebaseAdminDatabaseClient(private val context: Context) : AdminDatabaseC
           emitSnapshot()
         }
       }
+      val paymentSettingsListener = object : ValueEventListener {
+        override fun onDataChange(snapshot: DataSnapshot) {
+          val map = snapshot.value as? Map<*, *>
+          paymentSettings = if (map != null) PaymentSettings.fromMap(map) else PaymentSettings()
+          emitSnapshot()
+        }
+
+        override fun onCancelled(error: DatabaseError) {
+          emitSnapshot()
+        }
+      }
+      val paymentRequestsListener = object : ValueEventListener {
+        override fun onDataChange(snapshot: DataSnapshot) {
+          paymentRequests = snapshot.children.mapNotNull { child ->
+            val map = child.value as? Map<*, *> ?: return@mapNotNull null
+            PaymentRequest.fromMap(child.key.orEmpty(), map)
+          }
+          emitSnapshot()
+        }
+
+        override fun onCancelled(error: DatabaseError) {
+          emitSnapshot()
+        }
+      }
+      val protectedListener = object : ValueEventListener {
+        override fun onDataChange(snapshot: DataSnapshot) {
+          val map = linkedMapOf<String, String>()
+          snapshot.children.forEach { child ->
+            val url = (child.child("apkDownloadUrl").value as? String).orEmpty().trim()
+            val key = child.key.orEmpty()
+            if (key.isNotBlank() && url.isNotBlank()) map[key] = url
+          }
+          protectedUrls = map
+          emitSnapshot()
+        }
+
+        override fun onCancelled(error: DatabaseError) {
+          emitSnapshot()
+        }
+      }
       val changesListener = makeListener(DarkMaskConstants.NODE_RECENT_CHANGES) { snap ->
         changes = snap.children.mapNotNull { child ->
           val map = child.value as? Map<*, *> ?: return@mapNotNull null
@@ -379,6 +438,9 @@ class FirebaseAdminDatabaseClient(private val context: Context) : AdminDatabaseC
       featuredRef.addValueEventListener(featuredListener)
       categoriesRef.addValueEventListener(categoriesListener)
       settingsRef.addValueEventListener(settingsListener)
+      paymentSettingsRef.addValueEventListener(paymentSettingsListener)
+      paymentRequestsRef.addValueEventListener(paymentRequestsListener)
+      protectedRef.addValueEventListener(protectedListener)
       systemConfigRef.addValueEventListener(systemConfigListener)
       changesRef.addValueEventListener(changesListener)
 
@@ -388,6 +450,9 @@ class FirebaseAdminDatabaseClient(private val context: Context) : AdminDatabaseC
         featuredRef.removeEventListener(featuredListener)
         categoriesRef.removeEventListener(categoriesListener)
         settingsRef.removeEventListener(settingsListener)
+        paymentSettingsRef.removeEventListener(paymentSettingsListener)
+        paymentRequestsRef.removeEventListener(paymentRequestsListener)
+        protectedRef.removeEventListener(protectedListener)
         systemConfigRef.removeEventListener(systemConfigListener)
         changesRef.removeEventListener(changesListener)
       }

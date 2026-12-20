@@ -5,6 +5,9 @@ import com.darkmask.core.AiMaintenanceConfig
 import com.darkmask.core.AiUpdateConfig
 import com.darkmask.core.DarkMaskConstants
 import com.darkmask.core.MainAiSystemConfig
+import com.darkmask.core.PaymentRequest
+import com.darkmask.core.PaymentSettings
+import com.darkmask.core.PaymentStatus
 import com.darkmask.core.RecentChange
 import com.darkmask.core.StoreApp
 import com.darkmask.core.StoreCategory
@@ -12,6 +15,7 @@ import com.darkmask.core.StoreSettings
 import com.darkmask.core.StoreStatus
 import com.darkmask.core.StoreValidators
 import com.darkmask.core.SubscriptionPlan
+import com.darkmask.core.UserPurchase
 import kotlinx.coroutines.flow.Flow
 
 data class DashboardMetrics(
@@ -96,9 +100,10 @@ class AdminRepository(
     if (validationError != null) return Result.failure(IllegalArgumentException(validationError))
 
     val updates = linkedMapOf<String, Any?>(
-        "${DarkMaskConstants.NODE_DRAFT_APPS}/$appId" to app.toMap(),
+        "${DarkMaskConstants.NODE_DRAFT_APPS}/$appId" to app.toMap(includeDownloadUrlInPublic = true),
         "${DarkMaskConstants.NODE_PUBLISHED_APPS}/$appId" to null,
-        "${DarkMaskConstants.NODE_FEATURED_APPS}/$appId" to null
+        "${DarkMaskConstants.NODE_FEATURED_APPS}/$appId" to null,
+        "${DarkMaskConstants.NODE_PROTECTED_DOWNLOADS}/$appId" to null
     )
     val (changePath, changeMap) = changeEntry("SAVE_DRAFT", app.name, "Saved draft v${app.version}", uid)
     updates[changePath] = changeMap
@@ -119,10 +124,20 @@ class AdminRepository(
     val validationError = StoreValidators.validateAppForSave(app, requireDownloadUrl = true)
     if (validationError != null) return Result.failure(IllegalArgumentException(validationError))
 
+    val publicMap = app.toMap(includeDownloadUrlInPublic = !app.isPaid)
     val updates = linkedMapOf<String, Any?>(
-        "${DarkMaskConstants.NODE_PUBLISHED_APPS}/$appId" to app.toMap(),
+        "${DarkMaskConstants.NODE_PUBLISHED_APPS}/$appId" to publicMap,
         "${DarkMaskConstants.NODE_DRAFT_APPS}/$appId" to null,
-        "${DarkMaskConstants.NODE_FEATURED_APPS}/$appId" to if (app.featured) app.toMap() else null
+        "${DarkMaskConstants.NODE_FEATURED_APPS}/$appId" to if (app.featured) publicMap else null,
+        "${DarkMaskConstants.NODE_PROTECTED_DOWNLOADS}/$appId" to if (app.isPaid) {
+          mapOf(
+              "apkDownloadUrl" to app.apkDownloadUrl.trim(),
+              "updatedAt" to app.updatedAt,
+              "updatedByUid" to uid
+          )
+        } else {
+          null
+        }
     )
     val (changePath, changeMap) = changeEntry(
         "PUBLISH_APP",
@@ -143,9 +158,10 @@ class AdminRepository(
         updatedAt = clock()
     )
     val updates = linkedMapOf<String, Any?>(
-        "${DarkMaskConstants.NODE_DRAFT_APPS}/${app.id}" to draft.toMap(),
+        "${DarkMaskConstants.NODE_DRAFT_APPS}/${app.id}" to draft.toMap(includeDownloadUrlInPublic = true),
         "${DarkMaskConstants.NODE_PUBLISHED_APPS}/${app.id}" to null,
-        "${DarkMaskConstants.NODE_FEATURED_APPS}/${app.id}" to null
+        "${DarkMaskConstants.NODE_FEATURED_APPS}/${app.id}" to null,
+        "${DarkMaskConstants.NODE_PROTECTED_DOWNLOADS}/${app.id}" to null
     )
     val (changePath, changeMap) = changeEntry("UNPUBLISH_APP", app.name, "Moved back to private drafts", uid)
     updates[changePath] = changeMap
@@ -158,7 +174,8 @@ class AdminRepository(
     val updates = linkedMapOf<String, Any?>(
         "${DarkMaskConstants.NODE_DRAFT_APPS}/${app.id}" to null,
         "${DarkMaskConstants.NODE_PUBLISHED_APPS}/${app.id}" to null,
-        "${DarkMaskConstants.NODE_FEATURED_APPS}/${app.id}" to null
+        "${DarkMaskConstants.NODE_FEATURED_APPS}/${app.id}" to null,
+        "${DarkMaskConstants.NODE_PROTECTED_DOWNLOADS}/${app.id}" to null
     )
     val (changePath, changeMap) = changeEntry("DELETE_APP", app.name, "Removed from store & drafts", uid)
     updates[changePath] = changeMap
@@ -173,9 +190,10 @@ class AdminRepository(
     }
     val updated = app.copy(featured = featured, updatedAt = clock())
     val node = if (updated.isPublished) DarkMaskConstants.NODE_PUBLISHED_APPS else DarkMaskConstants.NODE_DRAFT_APPS
+    val appMap = updated.toMap(includeDownloadUrlInPublic = !(updated.isPublished && updated.isPaid))
     val updates = linkedMapOf<String, Any?>(
-        "$node/${updated.id}" to updated.toMap(),
-        "${DarkMaskConstants.NODE_FEATURED_APPS}/${updated.id}" to if (featured && updated.isPublished) updated.toMap() else null
+        "$node/${updated.id}" to appMap,
+        "${DarkMaskConstants.NODE_FEATURED_APPS}/${updated.id}" to if (featured && updated.isPublished) appMap else null
     )
     val (changePath, changeMap) = changeEntry(
         if (featured) "FEATURE_APP" else "UNFEATURE_APP",
@@ -192,11 +210,12 @@ class AdminRepository(
     val uid = requireOwnerUid().getOrElse { return Result.failure(it) }
     val updated = app.copy(downloadEnabled = enabled, updatedAt = clock())
     val node = if (updated.isPublished) DarkMaskConstants.NODE_PUBLISHED_APPS else DarkMaskConstants.NODE_DRAFT_APPS
+    val appMap = updated.toMap(includeDownloadUrlInPublic = !(updated.isPublished && updated.isPaid))
     val updates = linkedMapOf<String, Any?>(
-        "$node/${updated.id}" to updated.toMap()
+        "$node/${updated.id}" to appMap
     )
     if (updated.isPublished && updated.featured) {
-      updates["${DarkMaskConstants.NODE_FEATURED_APPS}/${updated.id}"] = updated.toMap()
+      updates["${DarkMaskConstants.NODE_FEATURED_APPS}/${updated.id}"] = appMap
     }
     val (changePath, changeMap) = changeEntry(
         "TOGGLE_DOWNLOAD",
@@ -234,11 +253,24 @@ class AdminRepository(
     if (validationError != null) return Result.failure(IllegalArgumentException(validationError))
 
     val node = if (updated.isPublished) DarkMaskConstants.NODE_PUBLISHED_APPS else DarkMaskConstants.NODE_DRAFT_APPS
+    val hideUrl = updated.isPublished && updated.isPaid
+    val appMap = updated.toMap(includeDownloadUrlInPublic = !hideUrl)
     val updates = linkedMapOf<String, Any?>(
-        "$node/${updated.id}" to updated.toMap()
+        "$node/${updated.id}" to appMap
     )
     if (updated.isPublished && updated.featured) {
-      updates["${DarkMaskConstants.NODE_FEATURED_APPS}/${updated.id}"] = updated.toMap()
+      updates["${DarkMaskConstants.NODE_FEATURED_APPS}/${updated.id}"] = appMap
+    }
+    if (updated.isPublished) {
+      updates["${DarkMaskConstants.NODE_PROTECTED_DOWNLOADS}/${updated.id}"] = if (updated.isPaid) {
+        mapOf(
+            "apkDownloadUrl" to updated.apkDownloadUrl.trim(),
+            "updatedAt" to updated.updatedAt,
+            "updatedByUid" to uid
+        )
+      } else {
+        null
+      }
     }
     val summary = if (!isPaid) "Set to Free"
     else "INR ${StoreValidators.formatInr(updated.effectivePrice)} (${plans.count { it.enabled }} plans)"
@@ -309,6 +341,143 @@ class AdminRepository(
     updates[changePath] = changeMap
 
     return dbClient.applyMultiPathUpdate(updates).map { normalized }
+  }
+
+  suspend fun savePaymentSettings(rawSettings: PaymentSettings): Result<PaymentSettings> {
+    val uid = requireOwnerUid().getOrElse { return Result.failure(it) }
+    val normalized = rawSettings.copy(
+        qrImageUrl = rawSettings.qrImageUrl.trim(),
+        upiId = rawSettings.upiId.trim(),
+        accountHolderName = rawSettings.accountHolderName.trim(),
+        instructions = rawSettings.instructions.trim(),
+        currency = DarkMaskConstants.CURRENCY_CODE,
+        updatedAt = clock(),
+        updatedByUid = uid
+    )
+    val err = StoreValidators.validatePaymentSettings(normalized)
+    if (err != null) return Result.failure(IllegalArgumentException(err))
+
+    val updates = linkedMapOf<String, Any?>(
+        DarkMaskConstants.NODE_PAYMENT_SETTINGS to normalized.toMap()
+    )
+    val (changePath, changeMap) = changeEntry(
+        "PAYMENT_SETTINGS",
+        "UPI Payments",
+        if (normalized.enabled) "Enabled (${normalized.upiId})" else "Disabled",
+        uid
+    )
+    updates[changePath] = changeMap
+    return dbClient.applyMultiPathUpdate(updates).map { normalized }
+  }
+
+  suspend fun approvePayment(request: PaymentRequest): Result<PaymentRequest> {
+    val uid = requireOwnerUid().getOrElse { return Result.failure(it) }
+    if (request.id.isBlank() || request.userId.isBlank() || request.appId.isBlank()) {
+      return Result.failure(IllegalArgumentException("Invalid payment request record."))
+    }
+    val now = clock()
+    val duration = request.durationDays.coerceAtLeast(1)
+    val expiresAt = now + duration.toLong() * DarkMaskConstants.MS_PER_DAY
+    val approved = request.copy(
+        status = PaymentStatus.APPROVED,
+        reviewedAt = now,
+        reviewedByUid = uid,
+        rejectionReason = "",
+        activatedAt = now,
+        expiresAt = expiresAt,
+        revokedAt = 0L
+    )
+    val purchase = UserPurchase(
+        appId = approved.appId,
+        appName = approved.appName,
+        planId = approved.planId,
+        planLabel = approved.planLabel,
+        durationDays = duration,
+        amountInr = approved.amountInr,
+        requestId = approved.id,
+        status = PaymentStatus.APPROVED,
+        activatedAt = now,
+        expiresAt = expiresAt,
+        updatedAt = now,
+        approvedByUid = uid
+    )
+    val updates = linkedMapOf<String, Any?>(
+        "${DarkMaskConstants.NODE_PAYMENT_REQUESTS}/${approved.id}" to approved.toMap(),
+        "${DarkMaskConstants.NODE_USER_PAYMENT_REQUESTS}/${approved.userId}/${approved.id}" to approved.toMap(),
+        "${DarkMaskConstants.NODE_USER_PURCHASES}/${approved.userId}/${approved.appId}" to purchase.toMap()
+    )
+    val (changePath, changeMap) = changeEntry(
+        "APPROVE_PAYMENT",
+        approved.appName.ifBlank { approved.appId },
+        "Approved ${StoreValidators.formatInr(approved.amountInr)} (${duration}d) for ${approved.userId.take(8)}",
+        uid
+    )
+    updates[changePath] = changeMap
+    return dbClient.applyMultiPathUpdate(updates).map { approved }
+  }
+
+  suspend fun rejectPayment(request: PaymentRequest, reason: String = ""): Result<PaymentRequest> {
+    val uid = requireOwnerUid().getOrElse { return Result.failure(it) }
+    val now = clock()
+    val rejected = request.copy(
+        status = PaymentStatus.REJECTED,
+        reviewedAt = now,
+        reviewedByUid = uid,
+        rejectionReason = reason.trim().ifBlank { "Payment could not be verified. Please check UTR and screenshot." },
+        activatedAt = 0L,
+        expiresAt = 0L
+    )
+    val updates = linkedMapOf<String, Any?>(
+        "${DarkMaskConstants.NODE_PAYMENT_REQUESTS}/${rejected.id}" to rejected.toMap(),
+        "${DarkMaskConstants.NODE_USER_PAYMENT_REQUESTS}/${rejected.userId}/${rejected.id}" to rejected.toMap()
+    )
+    val (changePath, changeMap) = changeEntry(
+        "REJECT_PAYMENT",
+        rejected.appName.ifBlank { rejected.appId },
+        "Rejected UTR ${rejected.utr}",
+        uid
+    )
+    updates[changePath] = changeMap
+    return dbClient.applyMultiPathUpdate(updates).map { rejected }
+  }
+
+  suspend fun revokeAccess(request: PaymentRequest): Result<PaymentRequest> {
+    val uid = requireOwnerUid().getOrElse { return Result.failure(it) }
+    val now = clock()
+    val revoked = request.copy(
+        status = PaymentStatus.EXPIRED,
+        reviewedAt = now,
+        reviewedByUid = uid,
+        expiresAt = now,
+        revokedAt = now
+    )
+    val expiredPurchase = UserPurchase(
+        appId = revoked.appId,
+        appName = revoked.appName,
+        planId = revoked.planId,
+        planLabel = revoked.planLabel,
+        durationDays = revoked.durationDays,
+        amountInr = revoked.amountInr,
+        requestId = revoked.id,
+        status = PaymentStatus.EXPIRED,
+        activatedAt = request.activatedAt,
+        expiresAt = now,
+        updatedAt = now,
+        approvedByUid = uid
+    )
+    val updates = linkedMapOf<String, Any?>(
+        "${DarkMaskConstants.NODE_PAYMENT_REQUESTS}/${revoked.id}" to revoked.toMap(),
+        "${DarkMaskConstants.NODE_USER_PAYMENT_REQUESTS}/${revoked.userId}/${revoked.id}" to revoked.toMap(),
+        "${DarkMaskConstants.NODE_USER_PURCHASES}/${revoked.userId}/${revoked.appId}" to expiredPurchase.toMap()
+    )
+    val (changePath, changeMap) = changeEntry(
+        "REVOKE_ACCESS",
+        revoked.appName.ifBlank { revoked.appId },
+        "Access revoked for ${revoked.userId.take(8)}",
+        uid
+    )
+    updates[changePath] = changeMap
+    return dbClient.applyMultiPathUpdate(updates).map { revoked }
   }
 
   suspend fun refreshSystemConfig(): Result<MainAiSystemConfig> {

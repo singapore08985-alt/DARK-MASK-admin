@@ -18,8 +18,16 @@ object DarkMaskConstants {
   const val SUBNODE_BRANDING = "branding"
   const val SUBNODE_UPDATE = "update"
 
+  const val NODE_PAYMENT_SETTINGS = "paymentSettings"
+  const val NODE_PAYMENT_REQUESTS = "paymentRequests"
+  const val NODE_USER_PAYMENT_REQUESTS = "userPaymentRequests"
+  const val NODE_USER_PURCHASES = "userPurchases"
+  const val NODE_PROTECTED_DOWNLOADS = "protectedDownloads"
+
   const val CURRENCY_CODE = "INR"
   const val CURRENCY_SYMBOL = "₹"
+  const val DEFAULT_UPI_ID = "sk-sefajultulla@fam"
+  const val MS_PER_DAY = 86_400_000L
 
   const val PUBLISH_STATUS_DRAFT = "draft"
   const val PUBLISH_STATUS_PUBLISHED = "published"

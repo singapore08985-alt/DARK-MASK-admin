@@ -73,6 +73,7 @@ data class StoreApp(
     val downloads: Int = 0,
     val screenshots: List<String> = emptyList(),
     val updateNotes: String = "",
+    val hasProtectedDownload: Boolean = false,
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L,
     val updatedByUid: String = ""
@@ -96,12 +97,13 @@ data class StoreApp(
    * the existing Infotech Success App Store web/app schema (`title`, `iconUrl`,
    * `downloadUrl`, `fullDescription`, `published`) and the Admin APK schema.
    */
-  fun toMap(): Map<String, Any> {
+  fun toMap(includeDownloadUrlInPublic: Boolean = true): Map<String, Any> {
     val cleanName = name.trim()
     val cleanLogo = logoUrl.trim()
     val cleanDesc = description.trim()
     val cleanShort = shortDescription.trim().ifBlank { cleanDesc.take(120) }
-    val cleanUrl = apkDownloadUrl.trim()
+    val cleanUrl = if (includeDownloadUrlInPublic) apkDownloadUrl.trim() else ""
+    val protectedFlag = hasProtectedDownload || (isPaid && apkDownloadUrl.trim().isNotEmpty())
     val cleanVersion = version.trim().ifBlank { "1.0.0" }
     val cleanCat = category.trim()
     val cleanPrice = if (isPaid) price.coerceAtLeast(0.0) else 0.0
@@ -119,6 +121,7 @@ data class StoreApp(
         "price" to cleanPrice,
         "discountPrice" to cleanDiscount,
         "apkDownloadUrl" to cleanUrl,
+        "hasProtectedDownload" to protectedFlag,
         "isPaid" to isPaid,
         "featured" to featured,
         "publishStatus" to publishStatus,
@@ -217,6 +220,7 @@ data class StoreApp(
           downloads = map["downloads"].toSafeInt(0),
           screenshots = parsedScreenshots,
           updateNotes = (map["updateNotes"] as? String).orEmpty(),
+          hasProtectedDownload = map["hasProtectedDownload"] as? Boolean ?: false,
           createdAt = map["createdAt"].toSafeLong(0L),
           updatedAt = map["updatedAt"].toSafeLong(0L),
           updatedByUid = (map["updatedByUid"] as? String).orEmpty()

@@ -7,7 +7,7 @@
       ".read": true,
       ".write": "auth != null && auth.uid === 'N5ey5hz8abSKpLmhqGWFAeTwika2'",
       "$appId": {
-        ".validate": "(newData.hasChild('title') || newData.hasChild('name')) && (!newData.child('downloadUrl').exists() || newData.child('downloadUrl').val() === '' || newData.child('downloadUrl').val().matches(/^https:\\/\\/.+/)) && (!newData.child('apkDownloadUrl').exists() || newData.child('apkDownloadUrl').val() === '' || newData.child('apkDownloadUrl').val().matches(/^https:\\/\\/.+/)) && (!newData.child('iconUrl').exists() || newData.child('iconUrl').val() === '' || newData.child('iconUrl').val().matches(/^https:\\/\\/.+/)) && (!newData.child('logoUrl').exists() || newData.child('logoUrl').val() === '' || newData.child('logoUrl').val().matches(/^https:\\/\\/.+/))"
+        ".validate": "(newData.hasChild('title') || newData.hasChild('name')) && (!(newData.child('isPaid').val() === true) || ((!newData.child('apkDownloadUrl').exists() || newData.child('apkDownloadUrl').val() === '') && (!newData.child('downloadUrl').exists() || newData.child('downloadUrl').val() === ''))) && (!newData.child('downloadUrl').exists() || newData.child('downloadUrl').val() === '' || newData.child('downloadUrl').val().matches(/^https:\\/\\/.+/)) && (!newData.child('apkDownloadUrl').exists() || newData.child('apkDownloadUrl').val() === '' || newData.child('apkDownloadUrl').val().matches(/^https:\\/\\/.+/)) && (!newData.child('iconUrl').exists() || newData.child('iconUrl').val() === '' || newData.child('iconUrl').val().matches(/^https:\\/\\/.+/)) && (!newData.child('logoUrl').exists() || newData.child('logoUrl').val() === '' || newData.child('logoUrl').val().matches(/^https:\\/\\/.+/))"
       }
     },
 
@@ -27,6 +27,50 @@
     "storeSettings": {
       ".read": true,
       ".write": "auth != null && auth.uid === 'N5ey5hz8abSKpLmhqGWFAeTwika2'"
+    },
+
+    "paymentSettings": {
+      ".read": true,
+      ".write": "auth != null && auth.uid === 'N5ey5hz8abSKpLmhqGWFAeTwika2'",
+      ".validate": "(!newData.child('enabled').exists() || newData.child('enabled').isBoolean()) && (!newData.child('currency').exists() || newData.child('currency').val() === 'INR') && (!newData.child('upiId').exists() || newData.child('upiId').isString()) && (!newData.child('accountHolderName').exists() || newData.child('accountHolderName').isString()) && (!newData.child('instructions').exists() || newData.child('instructions').isString()) && (!newData.child('qrImageUrl').exists() || (newData.child('qrImageUrl').isString() && (newData.child('qrImageUrl').val() === '' || newData.child('qrImageUrl').val().matches(/^https:\\/\\/.+/) || newData.child('qrImageUrl').val().matches(/^data:image\\/(jpeg|jpg|png|webp);base64,.+/))))"
+    },
+
+    "protectedDownloads": {
+      ".read": false,
+      ".write": "auth != null && auth.uid === 'N5ey5hz8abSKpLmhqGWFAeTwika2'",
+      "$appId": {
+        ".read": "auth != null && (auth.uid === 'N5ey5hz8abSKpLmhqGWFAeTwika2' || (root.child('userPurchases/' + auth.uid + '/' + $appId + '/status').val() === 'approved' && root.child('userPurchases/' + auth.uid + '/' + $appId + '/expiresAt').val() > now))",
+        ".validate": "newData.hasChild('apkDownloadUrl') && newData.child('apkDownloadUrl').isString() && newData.child('apkDownloadUrl').val().matches(/^https:\\/\\/.+/)"
+      }
+    },
+
+    "paymentRequests": {
+      ".read": "auth != null && auth.uid === 'N5ey5hz8abSKpLmhqGWFAeTwika2'",
+      "$requestId": {
+        ".read": "auth != null && (auth.uid === 'N5ey5hz8abSKpLmhqGWFAeTwika2' || data.child('userId').val() === auth.uid)",
+        ".write": "auth != null && (auth.uid === 'N5ey5hz8abSKpLmhqGWFAeTwika2' || ((!data.exists() || (data.child('userId').val() === auth.uid && data.child('status').val() === 'rejected')) && newData.child('userId').val() === auth.uid && newData.child('status').val() === 'pending' && (!newData.child('activatedAt').exists() || newData.child('activatedAt').val() === 0) && (!newData.child('expiresAt').exists() || newData.child('expiresAt').val() === 0)))",
+        ".validate": "newData.hasChildren(['userId', 'appId', 'planId', 'amountInr', 'durationDays', 'utr', 'screenshotUrl', 'status']) && newData.child('userId').isString() && newData.child('appId').isString() && newData.child('planId').isString() && newData.child('amountInr').isNumber() && newData.child('amountInr').val() > 0 && newData.child('durationDays').isNumber() && newData.child('durationDays').val() > 0 && newData.child('utr').isString() && newData.child('utr').val().length >= 6 && (newData.child('status').val() === 'pending' || newData.child('status').val() === 'approved' || newData.child('status').val() === 'rejected' || newData.child('status').val() === 'expired') && newData.child('screenshotUrl').isString() && (newData.child('screenshotUrl').val().matches(/^https:\\/\\/.+/) || newData.child('screenshotUrl').val().matches(/^data:image\\/(jpeg|jpg|png|webp);base64,.+/))"
+      }
+    },
+
+    "userPaymentRequests": {
+      "$uid": {
+        ".read": "auth != null && (auth.uid === $uid || auth.uid === 'N5ey5hz8abSKpLmhqGWFAeTwika2')",
+        "$requestId": {
+          ".write": "auth != null && (auth.uid === 'N5ey5hz8abSKpLmhqGWFAeTwika2' || (auth.uid === $uid && newData.child('userId').val() === $uid && newData.child('status').val() === 'pending' && (!newData.child('expiresAt').exists() || newData.child('expiresAt').val() === 0)))"
+        }
+      }
+    },
+
+    "userPurchases": {
+      ".read": "auth != null && auth.uid === 'N5ey5hz8abSKpLmhqGWFAeTwika2'",
+      "$uid": {
+        ".read": "auth != null && (auth.uid === $uid || auth.uid === 'N5ey5hz8abSKpLmhqGWFAeTwika2')",
+        ".write": "auth != null && auth.uid === 'N5ey5hz8abSKpLmhqGWFAeTwika2'",
+        "$appId": {
+          ".validate": "newData.hasChildren(['appId', 'status', 'expiresAt']) && (newData.child('status').val() === 'approved' || newData.child('status').val() === 'expired' || newData.child('status').val() === 'rejected' || newData.child('status').val() === 'pending') && newData.child('expiresAt').isNumber()"
+        }
+      }
     },
 
     "draftApps": {

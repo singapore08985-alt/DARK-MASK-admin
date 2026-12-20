@@ -1,6 +1,8 @@
 package com.example.data
 
 import com.darkmask.core.MainAiSystemConfig
+import com.darkmask.core.PaymentRequest
+import com.darkmask.core.PaymentSettings
 import com.darkmask.core.RecentChange
 import com.darkmask.core.StoreApp
 import com.darkmask.core.StoreCategory
@@ -20,6 +22,9 @@ data class AdminDatabaseSnapshot(
     val featuredIds: Set<String> = emptySet(),
     val categories: List<StoreCategory> = emptyList(),
     val storeSettings: StoreSettings = StoreSettings(),
+    val paymentSettings: PaymentSettings = PaymentSettings(),
+    val paymentRequests: List<PaymentRequest> = emptyList(),
+    val protectedDownloadUrls: Map<String, String> = emptyMap(),
     val systemConfig: MainAiSystemConfig = MainAiSystemConfig(),
     val systemConfigSynced: Boolean = false,
     val systemConfigError: String? = null,

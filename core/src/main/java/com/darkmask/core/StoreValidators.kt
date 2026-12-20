@@ -213,4 +213,71 @@ object StoreValidators {
           enabled = true
       )
   )
+
+  private val UPI_ID_REGEX = Regex("^[a-zA-Z0-9._-]{2,64}@[a-zA-Z]{2,32}$")
+  private val SAFE_DATA_IMAGE_REGEX = Regex("^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=\\r\\n]+$")
+  private val UTR_REGEX = Regex("^[A-Za-z0-9\\-_]{6,40}$")
+  const val MAX_DATA_IMAGE_CHARS = 350_000
+
+  fun isValidImageRef(rawUrl: String): Boolean {
+    val trimmed = rawUrl.trim()
+    if (trimmed.isEmpty()) return false
+    if (trimmed.startsWith("https://", ignoreCase = true)) {
+      return isValidRequiredHttpsUrl(trimmed)
+    }
+    if (trimmed.startsWith("data:image/", ignoreCase = true)) {
+      return trimmed.length <= MAX_DATA_IMAGE_CHARS && SAFE_DATA_IMAGE_REGEX.matches(trimmed)
+    }
+    return false
+  }
+
+  fun isValidOptionalImageRef(rawUrl: String): Boolean {
+    val trimmed = rawUrl.trim()
+    return trimmed.isEmpty() || isValidImageRef(trimmed)
+  }
+
+  fun isValidUpiId(rawUpi: String): Boolean {
+    val trimmed = rawUpi.trim()
+    return trimmed.isNotEmpty() && UPI_ID_REGEX.matches(trimmed)
+  }
+
+  fun validatePaymentSettings(settings: PaymentSettings): String? {
+    if (settings.enabled && settings.upiId.trim().isEmpty()) {
+      return "Enter your UPI ID (e.g., sk-sefajultulla@fam) before enabling payments."
+    }
+    if (settings.upiId.isNotBlank() && !isValidUpiId(settings.upiId)) {
+      return "Enter a valid UPI ID (example: name@bank or name@fam)."
+    }
+    if (!isValidOptionalImageRef(settings.qrImageUrl)) {
+      return "QR code must be a valid https:// image URL or an uploaded JPEG/PNG/WebP image under 250 KB."
+    }
+    return null
+  }
+
+  fun validatePaymentSubmission(
+      appId: String,
+      planId: String,
+      amountInr: Double,
+      durationDays: Int,
+      utr: String,
+      screenshotUrl: String
+  ): String? {
+    if (appId.isBlank() || planId.isBlank()) {
+      return "Select an app and subscription plan."
+    }
+    if (amountInr <= 0.0) {
+      return "Payment amount must be greater than ₹0."
+    }
+    if (durationDays <= 0) {
+      return "Selected plan duration must be at least 1 day."
+    }
+    val cleanUtr = utr.trim()
+    if (!UTR_REGEX.matches(cleanUtr)) {
+      return "Enter a valid UTR / Transaction ID (6–40 letters or digits)."
+    }
+    if (!isValidImageRef(screenshotUrl)) {
+      return "Upload a payment screenshot (JPEG/PNG) or enter a valid https:// screenshot URL."
+    }
+    return null
+  }
 }

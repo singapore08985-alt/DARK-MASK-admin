@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Category
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.OutlinedButton
@@ -68,7 +69,11 @@ fun StoreSettingsScreen(
     onSaveSettings: (StoreSettings) -> Unit,
     onToggleFeatured: (StoreApp, Boolean) -> Unit,
     modifier: Modifier = Modifier,
-    onOpenCategories: (() -> Unit)? = null
+    onOpenCategories: (() -> Unit)? = null,
+    paymentEnabled: Boolean = true,
+    paymentUpiId: String = "",
+    pendingPaymentsCount: Int = 0,
+    onOpenPayments: (() -> Unit)? = null
 ) {
   var storeName by remember { mutableStateOf(settings.storeName) }
   var storeLogoUrl by remember { mutableStateOf(settings.storeLogoUrl) }
@@ -162,6 +167,51 @@ fun StoreSettingsScreen(
                   maxLines = 1
               )
             }
+          }
+        }
+      }
+    }
+
+    if (onOpenPayments != null) {
+      item {
+        GlassCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("open_payment_management_card"),
+            accentBrush = Brush.linearGradient(listOf(NeonPurple, ElectricBlue)),
+            contentPadding = PaddingValues(16.dp),
+            onClick = onOpenPayments
+        ) {
+          Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically
+          ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+              Icon(
+                  imageVector = Icons.Rounded.QrCode2,
+                  contentDescription = "Payment Management",
+                  tint = ElectricBlue,
+                  modifier = Modifier.size(28.dp)
+              )
+              Column {
+                Text("Payment Management", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                Text(
+                    text = "${if (paymentEnabled) "UPI ON" else "UPI OFF"} • ${paymentUpiId.ifBlank { "Set UPI ID" }}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+              }
+            }
+            NeonBadge(
+                text = if (pendingPaymentsCount > 0) "$pendingPaymentsCount Pending" else "Manage",
+                color = if (pendingPaymentsCount > 0) AmberGlow else EmeraldGlow,
+                dot = pendingPaymentsCount > 0
+            )
           }
         }
       }

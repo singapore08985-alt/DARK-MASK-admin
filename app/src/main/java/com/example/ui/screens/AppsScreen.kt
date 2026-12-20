@@ -69,6 +69,8 @@ import coil.compose.AsyncImage
 import com.darkmask.core.StoreApp
 import com.darkmask.core.StoreCategory
 import com.darkmask.core.StoreValidators
+import com.darkmask.core.SubscriptionPlan
+import androidx.compose.runtime.mutableStateListOf
 import com.example.R
 import com.example.ui.components.EmptyGlassState
 import com.example.ui.components.GlassCard
@@ -428,8 +430,18 @@ fun AppEditorBottomSheet(
   }
   var apkUrl by remember { mutableStateOf(initialApp?.apkDownloadUrl.orEmpty()) }
   var isPaid by remember { mutableStateOf(initialApp?.isPaid ?: false) }
+  var purchaseAvailable by remember { mutableStateOf(initialApp?.purchaseAvailable ?: true) }
   var priceText by remember { mutableStateOf(initialApp?.price?.takeIf { it > 0 }?.toString().orEmpty()) }
   var discountText by remember { mutableStateOf(initialApp?.discountPrice?.takeIf { it > 0 }?.toString().orEmpty()) }
+  val plans = remember {
+    mutableStateListOf<SubscriptionPlan>().apply {
+      addAll(initialApp?.subscriptionPlans.orEmpty())
+    }
+  }
+  var customLabel by remember { mutableStateOf("") }
+  var customDays by remember { mutableStateOf("") }
+  var customPrice by remember { mutableStateOf("") }
+  var customOffer by remember { mutableStateOf("") }
   var featured by remember { mutableStateOf(initialApp?.featured ?: false) }
   var downloadEnabled by remember { mutableStateOf(initialApp?.downloadEnabled ?: true) }
   var errorText by remember { mutableStateOf<String?>(null) }
@@ -445,8 +457,10 @@ fun AppEditorBottomSheet(
         category = category.trim(),
         apkDownloadUrl = apkUrl.trim(),
         isPaid = isPaid,
+        purchaseAvailable = purchaseAvailable,
         price = if (isPaid) parsedPrice else 0.0,
         discountPrice = if (isPaid) parsedDiscount else 0.0,
+        subscriptionPlans = if (isPaid) plans.toList() else emptyList(),
         featured = featured,
         downloadEnabled = downloadEnabled
     )
@@ -544,13 +558,19 @@ fun AppEditorBottomSheet(
           modifier = Modifier.fillMaxWidth().testTag("editor_apk_url")
       )
 
-      ToggleRow("Paid App (INR)", isPaid) { isPaid = it }
+      ToggleRow("Paid App (INR ₹)", isPaid) { isPaid = it }
       if (isPaid) {
+        Text(
+            text = "Protected: Paid APK URLs are stored privately in protectedDownloads/ and never exposed publicly until payment is approved.",
+            style = MaterialTheme.typography.labelSmall,
+            color = EmeraldGlow
+        )
+        ToggleRow("Purchase Availability", purchaseAvailable) { purchaseAvailable = it }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
           OutlinedTextField(
               value = priceText,
               onValueChange = { priceText = it; errorText = null },
-              label = { Text("Price (₹)") },
+              label = { Text("Original Price (₹)") },
               singleLine = true,
               keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
               modifier = Modifier.weight(1f).testTag("editor_price")
@@ -558,11 +578,147 @@ fun AppEditorBottomSheet(
           OutlinedTextField(
               value = discountText,
               onValueChange = { discountText = it; errorText = null },
-              label = { Text("Discount (₹)") },
+              label = { Text("Discount Price (₹)") },
               singleLine = true,
               keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
               modifier = Modifier.weight(1f).testTag("editor_discount_price")
           )
+        }
+
+        Text("Subscription Duration Plans (INR ₹)", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          item {
+            FilterChip(
+                selected = false,
+                onClick = {
+                  if (plans.none { it.durationDays == 1 }) {
+                    plans.add(SubscriptionPlan("plan_1d_${System.currentTimeMillis() % 1000}", "1 Day Pass", 1, 29.0, 0.0, true))
+                  }
+                },
+                label = { Text("+ 1 Day") }
+            )
+          }
+          item {
+            FilterChip(
+                selected = false,
+                onClick = {
+                  if (plans.none { it.durationDays == 7 }) {
+                    plans.add(SubscriptionPlan("plan_7d_${System.currentTimeMillis() % 1000}", "7 Days Pro", 7, 149.0, 0.0, true))
+                  }
+                },
+                label = { Text("+ 7 Days") }
+            )
+          }
+          item {
+            FilterChip(
+                selected = false,
+                onClick = {
+                  if (plans.none { it.durationDays == 30 }) {
+                    plans.add(SubscriptionPlan("plan_30d_${System.currentTimeMillis() % 1000}", "30 Days Unlimited", 30, 399.0, 0.0, true))
+                  }
+                },
+                label = { Text("+ 30 Days") }
+            )
+          }
+        }
+        plans.forEachIndexed { idx, plan ->
+          Row(
+              modifier = Modifier
+                  .fillMaxWidth()
+                  .clip(RoundedCornerShape(12.dp))
+                  .background(GlassCardBase)
+                  .border(1.dp, GlassBorderSubtle, RoundedCornerShape(12.dp))
+                  .padding(horizontal = 12.dp, vertical = 8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text("${plan.label} (${plan.durationDays}d)", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+              Text(
+                  text = StoreValidators.formatInr(plan.effectivePrice) +
+                      if (plan.hasDiscount) " (was ${StoreValidators.formatInr(plan.price)})" else "",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = ElectricBlueSoft
+              )
+            }
+            Switch(checked = plan.enabled, onCheckedChange = { plans[idx] = plan.copy(enabled = it) })
+            IconButton(onClick = { plans.removeAt(idx) }) {
+              Icon(Icons.Rounded.Delete, contentDescription = "Remove plan", tint = CrimsonGlow)
+            }
+          }
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(GlassCardBase.copy(alpha = 0.55f))
+                .border(1.dp, NeonPurple.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+          Text("Add Custom Plan", style = MaterialTheme.typography.labelLarge, color = NeonPurpleSoft)
+          OutlinedTextField(
+              value = customLabel,
+              onValueChange = { customLabel = it },
+              label = { Text("Custom Plan Label") },
+              singleLine = true,
+              modifier = Modifier.fillMaxWidth().testTag("editor_custom_plan_label")
+          )
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = customDays,
+                onValueChange = { customDays = it.filter { ch -> ch.isDigit() } },
+                label = { Text("Days") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.weight(1f).testTag("editor_custom_plan_days")
+            )
+            OutlinedTextField(
+                value = customPrice,
+                onValueChange = { customPrice = it },
+                label = { Text("Price ₹") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.weight(1f).testTag("editor_custom_plan_price")
+            )
+            OutlinedTextField(
+                value = customOffer,
+                onValueChange = { customOffer = it },
+                label = { Text("Offer ₹") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.weight(1f).testTag("editor_custom_plan_offer")
+            )
+          }
+          OutlinedButton(
+              onClick = {
+                val days = customDays.toIntOrNull()
+                val p = customPrice.toDoubleOrNull()
+                val d = customOffer.toDoubleOrNull() ?: 0.0
+                if (customLabel.isBlank() || days == null || days <= 0 || p == null || p <= 0.0) {
+                  errorText = "Enter valid plan label, duration days (>0), and INR price (>0)."
+                } else {
+                  plans.add(
+                      SubscriptionPlan(
+                          id = "plan_${days}d_${System.currentTimeMillis() % 10000}",
+                          label = customLabel.trim(),
+                          durationDays = days,
+                          price = p,
+                          discountPrice = if (d in 0.01..(p - 0.01)) d else 0.0,
+                          enabled = true
+                      )
+                  )
+                  customLabel = ""
+                  customDays = ""
+                  customPrice = ""
+                  customOffer = ""
+                  errorText = null
+                }
+              },
+              modifier = Modifier.fillMaxWidth().height(48.dp).testTag("editor_add_custom_plan")
+          ) {
+            Text("+ Add Plan", color = ElectricBlueSoft)
+          }
         }
       }
 

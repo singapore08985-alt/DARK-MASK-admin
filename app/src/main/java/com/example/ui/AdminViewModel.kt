@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import com.darkmask.core.AiBrandingConfig
 import com.darkmask.core.AiMaintenanceConfig
 import com.darkmask.core.AiUpdateConfig
+import com.darkmask.core.PaymentRequest
+import com.darkmask.core.PaymentSettings
 import com.darkmask.core.StoreApp
 import com.darkmask.core.StoreCategory
 import com.darkmask.core.StoreSettings
@@ -71,6 +73,7 @@ data class AdminUiState(
     val busyAiSection: AiControlSection? = null,
     val aiFeedback: AiControlFeedback = AiControlFeedback(),
     val showUpdateManager: Boolean = false,
+    val showPaymentManager: Boolean = false,
     val inspectedApk: InspectedApkInfo? = null,
     val apkInspectProgress: Float? = null,
     val apkInspectError: String? = null,
@@ -170,15 +173,23 @@ class AdminViewModel(
   }
 
   fun selectTab(tab: AdminDestination) {
-    _uiState.update { it.copy(activeTab = tab, showUpdateManager = false) }
+    _uiState.update { it.copy(activeTab = tab, showUpdateManager = false, showPaymentManager = false) }
   }
 
   fun openUpdateManager() {
-    _uiState.update { it.copy(activeTab = AdminDestination.AI_CONTROL, showUpdateManager = true) }
+    _uiState.update { it.copy(activeTab = AdminDestination.AI_CONTROL, showUpdateManager = true, showPaymentManager = false) }
   }
 
   fun closeUpdateManager() {
     _uiState.update { it.copy(showUpdateManager = false) }
+  }
+
+  fun openPaymentManager() {
+    _uiState.update { it.copy(activeTab = AdminDestination.STORE, showPaymentManager = true, showUpdateManager = false) }
+  }
+
+  fun closePaymentManager() {
+    _uiState.update { it.copy(showPaymentManager = false) }
   }
 
   fun clearSnackbar() {
@@ -277,6 +288,22 @@ class AdminViewModel(
 
   fun saveStoreSettings(settings: StoreSettings) = runAction("Store settings synced live") {
     repository.saveStoreSettings(settings)
+  }
+
+  fun savePaymentSettings(settings: PaymentSettings) = runAction("Payment settings synced live") {
+    repository.savePaymentSettings(settings)
+  }
+
+  fun approvePayment(request: PaymentRequest) = runAction("Payment approved & access unlocked") {
+    repository.approvePayment(request)
+  }
+
+  fun rejectPayment(request: PaymentRequest, reason: String) = runAction("Payment rejected") {
+    repository.rejectPayment(request, reason)
+  }
+
+  fun revokeAccess(request: PaymentRequest) = runAction("Subscription access revoked") {
+    repository.revokeAccess(request)
   }
 
   fun clearAiFeedback() {

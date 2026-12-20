@@ -34,6 +34,25 @@ object RtdbJsonParser {
     }.sortedByDescending { it.timestamp }
   }
 
+  fun parsePaymentSettings(rawJson: String?): PaymentSettings {
+    val map = parseMap(rawJson)
+    return if (map.isEmpty()) PaymentSettings() else PaymentSettings.fromMap(map)
+  }
+
+  fun parsePaymentRequestsMap(rawJson: String?): List<PaymentRequest> {
+    return parseMap(rawJson).entries.mapNotNull { (key, value) ->
+      (value as? Map<*, *>)?.let { PaymentRequest.fromMap(key, it) }
+    }.sortedByDescending { it.requestedAt }
+  }
+
+  fun parseUserPurchasesMap(rawJson: String?): Map<String, UserPurchase> {
+    val result = linkedMapOf<String, UserPurchase>()
+    parseMap(rawJson).forEach { (key, value) ->
+      (value as? Map<*, *>)?.let { result[key] = UserPurchase.fromMap(key, it) }
+    }
+    return result
+  }
+
   private fun JSONObject.toKotlinMap(): Map<String, Any?> {
     val result = linkedMapOf<String, Any?>()
     val keysIterator = keys()

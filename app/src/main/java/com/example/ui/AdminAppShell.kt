@@ -75,7 +75,9 @@ import com.example.ui.screens.AppEditorBottomSheet
 import com.example.ui.screens.AppsScreen
 import com.example.ui.screens.CategoriesScreen
 import com.example.ui.screens.DashboardScreen
+import com.darkmask.core.PaymentStatus
 import com.example.ui.screens.MainAiUpdateScreen
+import com.example.ui.screens.PaymentManagementScreen
 import com.example.ui.screens.PricingScreen
 import com.example.ui.screens.StoreSettingsScreen
 import com.example.ui.theme.ElectricBlue
@@ -385,13 +387,34 @@ private fun AuthorizedAdminShell(
                     onToggleCategory = viewModel::toggleCategory,
                     onDeleteCategory = viewModel::deleteCategory
                 )
-                AdminDestination.STORE -> StoreSettingsScreen(
-                    settings = state.snapshot.storeSettings,
-                    publishedApps = state.snapshot.publishedApps,
-                    onSaveSettings = viewModel::saveStoreSettings,
-                    onToggleFeatured = viewModel::toggleFeatured,
-                    onOpenCategories = { viewModel.selectTab(AdminDestination.CATEGORIES) }
-                )
+                AdminDestination.STORE -> {
+                  if (state.showPaymentManager) {
+                    PaymentManagementScreen(
+                        settings = state.snapshot.paymentSettings,
+                        requests = state.snapshot.paymentRequests,
+                        onBack = viewModel::closePaymentManager,
+                        onSaveSettings = viewModel::savePaymentSettings,
+                        onApproveRequest = viewModel::approvePayment,
+                        onRejectRequest = viewModel::rejectPayment,
+                        onRevokeAccess = viewModel::revokeAccess
+                    )
+                  } else {
+                    val pendingCount = state.snapshot.paymentRequests.count {
+                      it.effectiveStatus() == PaymentStatus.PENDING
+                    }
+                    StoreSettingsScreen(
+                        settings = state.snapshot.storeSettings,
+                        publishedApps = state.snapshot.publishedApps,
+                        onSaveSettings = viewModel::saveStoreSettings,
+                        onToggleFeatured = viewModel::toggleFeatured,
+                        onOpenCategories = { viewModel.selectTab(AdminDestination.CATEGORIES) },
+                        paymentEnabled = state.snapshot.paymentSettings.enabled,
+                        paymentUpiId = state.snapshot.paymentSettings.upiId,
+                        pendingPaymentsCount = pendingCount,
+                        onOpenPayments = viewModel::openPaymentManager
+                    )
+                  }
+                }
               }
             }
           }
