@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -70,6 +72,7 @@ import com.darkmask.core.StoreApp
 import com.darkmask.core.StoreCategory
 import com.darkmask.core.StoreValidators
 import com.darkmask.core.SubscriptionPlan
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateListOf
 import com.example.R
 import com.example.ui.components.EmptyGlassState
@@ -109,14 +112,18 @@ fun AppsScreen(
     onToggleFeatured: (StoreApp, Boolean) -> Unit,
     onToggleDownloads: (StoreApp, Boolean) -> Unit,
     onDelete: (StoreApp) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    protectedDownloadsError: String? = null
 ) {
   var searchQuery by remember { mutableStateOf("") }
   var filter by remember { mutableStateOf(AppFilter.ALL) }
   var appPendingDelete by remember { mutableStateOf<StoreApp?>(null) }
 
   val allApps = remember(publishedApps, draftApps) {
-    (publishedApps + draftApps).sortedByDescending { it.updatedAt }
+    (draftApps + publishedApps)
+        .associateBy { it.id }
+        .values
+        .sortedByDescending { it.updatedAt }
   }
 
   val filteredApps = remember(allApps, searchQuery, filter) {
@@ -143,6 +150,19 @@ fun AppsScreen(
       contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp)
   ) {
+    if (!protectedDownloadsError.isNullOrBlank()) {
+      item {
+        GlassCard(
+            accentBrush = androidx.compose.ui.graphics.Brush.linearGradient(listOf(CrimsonGlow, AmberGlow)),
+            contentPadding = PaddingValues(12.dp),
+            modifier = Modifier.testTag("protected_downloads_error_card")
+        ) {
+          Text("Protected Downloads Sync Alert", style = MaterialTheme.typography.labelLarge, color = CrimsonGlow)
+          Spacer(Modifier.height(2.dp))
+          Text(protectedDownloadsError, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+        }
+      }
+    }
     item {
       OutlinedTextField(
           value = searchQuery,
@@ -411,45 +431,65 @@ private fun AdminAppCard(
   }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AppEditorBottomSheet(
     initialApp: StoreApp?,
     categories: List<StoreCategory>,
     onDismiss: () -> Unit,
     onSaveDraft: (StoreApp) -> Unit,
-    onPublish: (StoreApp) -> Unit
+    onPublish: (StoreApp) -> Unit,
+    protectedDownloadUrl: String = "",
+    isSaving: Boolean = false,
+    externalError: String? = null,
+    onClearExternalError: () -> Unit = {},
+    onSaveProtectedUrl: ((appId: String, url: String, isPublished: Boolean, onSaved: (String) -> Unit) -> Unit)? = null
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-  var name by remember { mutableStateOf(initialApp?.name.orEmpty()) }
-  var logoUrl by remember { mutableStateOf(initialApp?.logoUrl.orEmpty()) }
-  var description by remember { mutableStateOf(initialApp?.description.orEmpty()) }
-  var version by remember { mutableStateOf(initialApp?.version ?: "1.0.0") }
-  var category by remember {
+  val editorKey = initialApp?.id ?: "__new__"
+  var name by remember(editorKey) { mutableStateOf(initialApp?.name.orEmpty()) }
+  var logoUrl by remember(editorKey) { mutableStateOf(initialApp?.logoUrl.orEmpty()) }
+  var description by remember(editorKey) { mutableStateOf(initialApp?.description.orEmpty()) }
+  var version by remember(editorKey) { mutableStateOf(initialApp?.version ?: "1.0.0") }
+  var category by remember(editorKey) {
     mutableStateOf(initialApp?.category?.ifBlank { categories.firstOrNull()?.name.orEmpty() }.orEmpty())
   }
-  var apkUrl by remember { mutableStateOf(initialApp?.apkDownloadUrl.orEmpty()) }
-  var isPaid by remember { mutableStateOf(initialApp?.isPaid ?: false) }
-  var purchaseAvailable by remember { mutableStateOf(initialApp?.purchaseAvailable ?: true) }
-  var priceText by remember { mutableStateOf(initialApp?.price?.takeIf { it > 0 }?.toString().orEmpty()) }
-  var discountText by remember { mutableStateOf(initialApp?.discountPrice?.takeIf { it > 0 }?.toString().orEmpty()) }
-  val plans = remember {
+  var apkUrl by remember(editorKey) {
+    mutableStateOf(initialApp?.apkDownloadUrl?.ifBlank { protectedDownloadUrl }.orEmpty())
+  }
+  LaunchedEffect(editorKey, protectedDownloadUrl) {
+    if (apkUrl.isBlank() && protectedDownloadUrl.isNotBlank()) {
+      apkUrl = protectedDownloadUrl
+    }
+  }
+  var isPaid by remember(editorKey) { mutableStateOf(initialApp?.isPaid ?: false) }
+  var purchaseAvailable by remember(editorKey) { mutableStateOf(initialApp?.purchaseAvailable ?: true) }
+  var priceText by remember(editorKey) { mutableStateOf(initialApp?.price?.takeIf { it > 0 }?.let { formatEditableAmount(it) }.orEmpty()) }
+  var discountText by remember(editorKey) { mutableStateOf(initialApp?.discountPrice?.takeIf { it > 0 }?.let { formatEditableAmount(it) }.orEmpty()) }
+  val plans = remember(editorKey) {
     mutableStateListOf<SubscriptionPlan>().apply {
       addAll(initialApp?.subscriptionPlans.orEmpty())
     }
   }
-  var customLabel by remember { mutableStateOf("") }
-  var customDays by remember { mutableStateOf("") }
-  var customPrice by remember { mutableStateOf("") }
-  var customOffer by remember { mutableStateOf("") }
-  var featured by remember { mutableStateOf(initialApp?.featured ?: false) }
-  var downloadEnabled by remember { mutableStateOf(initialApp?.downloadEnabled ?: true) }
-  var errorText by remember { mutableStateOf<String?>(null) }
+  var customLabel by remember(editorKey) { mutableStateOf("") }
+  var customDays by remember(editorKey) { mutableStateOf("") }
+  var customPrice by remember(editorKey) { mutableStateOf("") }
+  var customOffer by remember(editorKey) { mutableStateOf("") }
+  var featured by remember(editorKey) { mutableStateOf(initialApp?.featured ?: false) }
+  var downloadEnabled by remember(editorKey) { mutableStateOf(initialApp?.downloadEnabled ?: true) }
+  var errorText by remember(editorKey) { mutableStateOf<String?>(null) }
+  var statusInfoText by remember(editorKey) { mutableStateOf<String?>(null) }
 
-  fun buildCandidate(): StoreApp {
-    val parsedPrice = priceText.toDoubleOrNull() ?: 0.0
-    val parsedDiscount = discountText.toDoubleOrNull() ?: 0.0
-    return (initialApp ?: StoreApp()).copy(
+  fun buildValidatedCandidate(): Pair<StoreApp?, String?> {
+    val parsedPrice = parseEditableInr(priceText)
+    val parsedDiscount = parseEditableInr(discountText)
+    if (isPaid && priceText.isNotBlank() && parsedPrice == null) {
+      return null to "Original price must be a valid number in INR."
+    }
+    if (isPaid && discountText.isNotBlank() && parsedDiscount == null) {
+      return null to "Discount price must be a valid number in INR."
+    }
+    val candidate = (initialApp ?: StoreApp()).copy(
         name = name.trim(),
         logoUrl = logoUrl.trim(),
         description = description.trim(),
@@ -458,16 +498,44 @@ fun AppEditorBottomSheet(
         apkDownloadUrl = apkUrl.trim(),
         isPaid = isPaid,
         purchaseAvailable = purchaseAvailable,
-        price = if (isPaid) parsedPrice else 0.0,
-        discountPrice = if (isPaid) parsedDiscount else 0.0,
+        price = if (isPaid) (parsedPrice ?: 0.0) else 0.0,
+        discountPrice = if (isPaid) (parsedDiscount ?: 0.0) else 0.0,
         subscriptionPlans = if (isPaid) plans.toList() else emptyList(),
         featured = featured,
         downloadEnabled = downloadEnabled
     )
+    return candidate to null
+  }
+
+  fun addOrEnablePresetPlan(days: Int, label: String, defaultPrice: Double, defaultId: String) {
+    val existingIndex = plans.indexOfFirst { it.durationDays == days }
+    if (existingIndex >= 0) {
+      val existing = plans[existingIndex]
+      if (!existing.enabled) {
+        plans[existingIndex] = existing.copy(enabled = true)
+        statusInfoText = "Re-enabled existing $days-day plan."
+        errorText = null
+      } else {
+        statusInfoText = "$days-day plan is already added."
+      }
+      return
+    }
+    plans.add(
+        SubscriptionPlan(
+            id = defaultId,
+            label = label,
+            durationDays = days,
+            price = defaultPrice,
+            discountPrice = 0.0,
+            enabled = true
+        )
+    )
+    statusInfoText = "Added $label (₹${defaultPrice.toInt()})."
+    errorText = null
   }
 
   ModalBottomSheet(
-      onDismissRequest = onDismiss,
+      onDismissRequest = { if (!isSaving) onDismiss() },
       sheetState = sheetState,
       containerColor = ObsidianSurface
   ) {
@@ -484,6 +552,14 @@ fun AppEditorBottomSheet(
           style = MaterialTheme.typography.headlineMedium,
           color = TextPrimary
       )
+      if (initialApp != null && initialApp.id.isNotBlank()) {
+        Text(
+            text = "App ID: ${initialApp.id} • ${if (initialApp.isPublished) "Published" else "Draft"} (same ID preserved on save)",
+            style = MaterialTheme.typography.labelSmall,
+            color = ElectricBlueSoft,
+            modifier = Modifier.testTag("editor_app_id_label")
+        )
+      }
 
       if (logoUrl.isNotBlank() && StoreValidators.isValidRequiredHttpsUrl(logoUrl)) {
         Row(
@@ -552,24 +628,56 @@ fun AppEditorBottomSheet(
       )
       OutlinedTextField(
           value = apkUrl,
-          onValueChange = { apkUrl = it; errorText = null },
-          label = { Text("APK Download URL (https://)") },
+          onValueChange = { apkUrl = it; errorText = null; statusInfoText = null; onClearExternalError() },
+          label = { Text(if (isPaid) "Protected APK Download URL (https://)" else "APK Download URL (https://)") },
           singleLine = true,
           modifier = Modifier.fillMaxWidth().testTag("editor_apk_url")
       )
 
-      ToggleRow("Paid App (INR ₹)", isPaid) { isPaid = it }
+      ToggleRow("Paid App (INR ₹)", isPaid) { isPaid = it; onClearExternalError() }
       if (isPaid) {
+        val protectedPathLabel = initialApp?.id?.takeIf { it.isNotBlank() }?.let { "/protectedDownloads/$it" }
+            ?: "/protectedDownloads/<app_id>"
         Text(
-            text = "Protected: Paid APK URLs are stored privately in protectedDownloads/ and never exposed publicly until payment is approved.",
+            text = "Protected: Stored privately at $protectedPathLabel and never exposed publicly until payment is approved.",
             style = MaterialTheme.typography.labelSmall,
             color = EmeraldGlow
         )
+        if (initialApp != null && initialApp.id.isNotBlank() && onSaveProtectedUrl != null) {
+          OutlinedButton(
+              onClick = {
+                val trimmedUrl = apkUrl.trim()
+                if (!StoreValidators.isValidRequiredHttpsUrl(trimmedUrl)) {
+                  errorText = "Enter a valid https:// APK download URL before saving."
+                } else {
+                  errorText = null
+                  statusInfoText = null
+                  onClearExternalError()
+                  onSaveProtectedUrl(initialApp.id, trimmedUrl, initialApp.isPublished) { savedUrl ->
+                    apkUrl = savedUrl
+                    statusInfoText = "Saved protected URL at /protectedDownloads/${initialApp.id}."
+                  }
+                }
+              },
+              enabled = !isSaving,
+              modifier = Modifier
+                  .fillMaxWidth()
+                  .height(48.dp)
+                  .testTag("editor_save_protected_url_button")
+          ) {
+            Text(
+                text = if (isSaving) "Saving Protected URL..." else "Save Protected URL (${initialApp.id})",
+                color = ElectricBlueSoft,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+          }
+        }
         ToggleRow("Purchase Availability", purchaseAvailable) { purchaseAvailable = it }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
           OutlinedTextField(
               value = priceText,
-              onValueChange = { priceText = it; errorText = null },
+              onValueChange = { priceText = it; errorText = null; onClearExternalError() },
               label = { Text("Original Price (₹)") },
               singleLine = true,
               keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -577,7 +685,7 @@ fun AppEditorBottomSheet(
           )
           OutlinedTextField(
               value = discountText,
-              onValueChange = { discountText = it; errorText = null },
+              onValueChange = { discountText = it; errorText = null; onClearExternalError() },
               label = { Text("Discount Price (₹)") },
               singleLine = true,
               keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -586,40 +694,29 @@ fun AppEditorBottomSheet(
         }
 
         Text("Subscription Duration Plans (INR ₹)", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          item {
-            FilterChip(
-                selected = false,
-                onClick = {
-                  if (plans.none { it.durationDays == 1 }) {
-                    plans.add(SubscriptionPlan("plan_1d_${System.currentTimeMillis() % 1000}", "1 Day Pass", 1, 29.0, 0.0, true))
-                  }
-                },
-                label = { Text("+ 1 Day") }
-            )
-          }
-          item {
-            FilterChip(
-                selected = false,
-                onClick = {
-                  if (plans.none { it.durationDays == 7 }) {
-                    plans.add(SubscriptionPlan("plan_7d_${System.currentTimeMillis() % 1000}", "7 Days Pro", 7, 149.0, 0.0, true))
-                  }
-                },
-                label = { Text("+ 7 Days") }
-            )
-          }
-          item {
-            FilterChip(
-                selected = false,
-                onClick = {
-                  if (plans.none { it.durationDays == 30 }) {
-                    plans.add(SubscriptionPlan("plan_30d_${System.currentTimeMillis() % 1000}", "30 Days Unlimited", 30, 399.0, 0.0, true))
-                  }
-                },
-                label = { Text("+ 30 Days") }
-            )
-          }
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+          FilterChip(
+              selected = plans.any { it.durationDays == 1 && it.enabled },
+              onClick = { addOrEnablePresetPlan(1, "1 Day Pass", 29.0, "plan_1_day") },
+              label = { Text("+ 1 Day") },
+              modifier = Modifier.testTag("editor_add_plan_1_day")
+          )
+          FilterChip(
+              selected = plans.any { it.durationDays == 7 && it.enabled },
+              onClick = { addOrEnablePresetPlan(7, "7 Days Pro", 149.0, "plan_7_days") },
+              label = { Text("+ 7 Days") },
+              modifier = Modifier.testTag("editor_add_plan_7_days")
+          )
+          FilterChip(
+              selected = plans.any { it.durationDays == 30 && it.enabled },
+              onClick = { addOrEnablePresetPlan(30, "30 Days Unlimited", 399.0, "plan_30_days") },
+              label = { Text("+ 30 Days") },
+              modifier = Modifier.testTag("editor_add_plan_30_days")
+          )
         }
         plans.forEachIndexed { idx, plan ->
           Row(
@@ -641,8 +738,15 @@ fun AppEditorBottomSheet(
                   color = ElectricBlueSoft
               )
             }
-            Switch(checked = plan.enabled, onCheckedChange = { plans[idx] = plan.copy(enabled = it) })
-            IconButton(onClick = { plans.removeAt(idx) }) {
+            Switch(
+                checked = plan.enabled,
+                onCheckedChange = { plans[idx] = plan.copy(enabled = it) },
+                modifier = Modifier.testTag("editor_plan_toggle_${plan.id}")
+            )
+            IconButton(
+                onClick = { plans.removeAt(idx); statusInfoText = "Removed ${plan.label}." },
+                modifier = Modifier.testTag("editor_plan_delete_${plan.id}")
+            ) {
               Icon(Icons.Rounded.Delete, contentDescription = "Remove plan", tint = CrimsonGlow)
             }
           }
@@ -693,26 +797,43 @@ fun AppEditorBottomSheet(
           OutlinedButton(
               onClick = {
                 val days = customDays.toIntOrNull()
-                val p = customPrice.toDoubleOrNull()
-                val d = customOffer.toDoubleOrNull() ?: 0.0
-                if (customLabel.isBlank() || days == null || days <= 0 || p == null || p <= 0.0) {
-                  errorText = "Enter valid plan label, duration days (>0), and INR price (>0)."
-                } else {
-                  plans.add(
-                      SubscriptionPlan(
-                          id = "plan_${days}d_${System.currentTimeMillis() % 10000}",
-                          label = customLabel.trim(),
-                          durationDays = days,
-                          price = p,
-                          discountPrice = if (d in 0.01..(p - 0.01)) d else 0.0,
-                          enabled = true
-                      )
-                  )
-                  customLabel = ""
-                  customDays = ""
-                  customPrice = ""
-                  customOffer = ""
-                  errorText = null
+                val p = parseEditableInr(customPrice)
+                val d = if (customOffer.isBlank()) 0.0 else parseEditableInr(customOffer)
+                when {
+                  customLabel.isBlank() || days == null || days <= 0 || p == null || p <= 0.0 -> {
+                    errorText = "Enter valid plan label, duration days (>0), and INR price (>0)."
+                  }
+                  d == null || d < 0.0 -> {
+                    errorText = "Offer price must be a valid number in INR."
+                  }
+                  d > 0.0 && d >= p -> {
+                    errorText = "Offer price must be less than plan price."
+                  }
+                  else -> {
+                    val baseId = StoreValidators.sanitizeFirebaseKey("plan_${days}d_${customLabel.trim()}")
+                    var uniqueId = baseId
+                    var counter = 2
+                    while (plans.any { it.id == uniqueId }) {
+                      uniqueId = "${baseId}_$counter"
+                      counter++
+                    }
+                    plans.add(
+                        SubscriptionPlan(
+                            id = uniqueId,
+                            label = customLabel.trim(),
+                            durationDays = days,
+                            price = p,
+                            discountPrice = d,
+                            enabled = true
+                        )
+                    )
+                    statusInfoText = "Added custom plan '${customLabel.trim()}'."
+                    customLabel = ""
+                    customDays = ""
+                    customPrice = ""
+                    customOffer = ""
+                    errorText = null
+                  }
                 }
               },
               modifier = Modifier.fillMaxWidth().height(48.dp).testTag("editor_add_custom_plan")
@@ -725,11 +846,19 @@ fun AppEditorBottomSheet(
       ToggleRow("Featured App (Highlight at top)", featured) { featured = it }
       ToggleRow("Enable APK Downloads", downloadEnabled) { downloadEnabled = it }
 
-      if (!errorText.isNullOrBlank()) {
+      val displayError = errorText ?: externalError
+      if (!displayError.isNullOrBlank()) {
         Text(
-            text = errorText!!,
+            text = displayError,
             style = MaterialTheme.typography.bodySmall,
-            color = CrimsonGlow
+            color = CrimsonGlow,
+            modifier = Modifier.testTag("editor_error_text")
+        )
+      } else if (!statusInfoText.isNullOrBlank()) {
+        Text(
+            text = statusInfoText!!,
+            style = MaterialTheme.typography.bodySmall,
+            color = EmeraldGlow
         )
       }
 
@@ -739,25 +868,47 @@ fun AppEditorBottomSheet(
       ) {
         OutlinedButton(
             onClick = {
-              val candidate = buildCandidate()
+              val (candidate, parseErr) = buildValidatedCandidate()
+              if (parseErr != null || candidate == null) {
+                errorText = parseErr
+                return@OutlinedButton
+              }
               val err = StoreValidators.validateAppForSave(candidate, requireDownloadUrl = false)
-              if (err != null) errorText = err else onSaveDraft(candidate)
+              if (err != null) {
+                errorText = err
+              } else {
+                errorText = null
+                onClearExternalError()
+                onSaveDraft(candidate)
+              }
             },
+            enabled = !isSaving,
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier
                 .weight(1f)
                 .height(52.dp)
                 .testTag("editor_save_draft_button")
         ) {
-          Text("Save Draft", color = TextPrimary)
+          Text(if (isSaving) "Saving..." else "Save Draft", color = TextPrimary)
         }
         NeonGradientButton(
-            text = "Publish App",
+            text = if (isSaving) "Publishing..." else "Publish App",
             icon = Icons.Rounded.Public,
+            enabled = !isSaving,
             onClick = {
-              val candidate = buildCandidate()
+              val (candidate, parseErr) = buildValidatedCandidate()
+              if (parseErr != null || candidate == null) {
+                errorText = parseErr
+                return@NeonGradientButton
+              }
               val err = StoreValidators.validateAppForSave(candidate, requireDownloadUrl = true)
-              if (err != null) errorText = err else onPublish(candidate)
+              if (err != null) {
+                errorText = err
+              } else {
+                errorText = null
+                onClearExternalError()
+                onPublish(candidate)
+              }
             },
             modifier = Modifier
                 .weight(1f)
@@ -766,6 +917,16 @@ fun AppEditorBottomSheet(
       }
     }
   }
+}
+
+private fun parseEditableInr(raw: String): Double? {
+  val cleaned = raw.replace("₹", "").replace(",", "").trim()
+  if (cleaned.isEmpty()) return null
+  return cleaned.toDoubleOrNull()
+}
+
+private fun formatEditableAmount(amount: Double): String {
+  return if (amount % 1.0 == 0.0) amount.toLong().toString() else amount.toString()
 }
 
 @Composable

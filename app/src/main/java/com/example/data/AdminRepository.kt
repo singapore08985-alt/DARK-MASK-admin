@@ -17,6 +17,7 @@ import com.darkmask.core.StoreValidators
 import com.darkmask.core.SubscriptionPlan
 import com.darkmask.core.UserPurchase
 import kotlinx.coroutines.flow.Flow
+import java.util.UUID
 
 data class DashboardMetrics(
     val totalApps: Int = 0,
@@ -78,7 +79,8 @@ class AdminRepository(
 
   private fun changeEntry(action: String, target: String, details: String, actorUid: String): Pair<String, Map<String, Any>> {
     val now = clock()
-    val id = "chg_$now"
+    val suffix = UUID.randomUUID().toString().replace("-", "").take(6)
+    val id = "chg_${now}_$suffix"
     val change = RecentChange(
         id = id,
         action = action,
@@ -92,12 +94,20 @@ class AdminRepository(
 
   suspend fun saveDraftApp(rawApp: StoreApp): Result<StoreApp> {
     val uid = requireOwnerUid().getOrElse { return Result.failure(it) }
-    val appId = rawApp.id.ifBlank { StoreValidators.sanitizeFirebaseKey(rawApp.name) + "_" + (clock() % 10000) }
+    val appId = rawApp.id.trim().ifBlank { StoreValidators.sanitizeFirebaseKey(rawApp.name) + "_" + (clock() % 10000) }
+    val hydratedUrl = if (rawApp.isPaid && rawApp.apkDownloadUrl.isBlank()) {
+      dbClient.fetchProtectedDownloadUrl(appId).getOrNull().orEmpty()
+    } else {
+      rawApp.apkDownloadUrl
+    }
+    val now = clock()
     val app = rawApp.copy(
         id = appId,
+        apkDownloadUrl = hydratedUrl.trim(),
         publishStatus = DarkMaskConstants.PUBLISH_STATUS_DRAFT,
         currency = DarkMaskConstants.CURRENCY_CODE,
-        updatedAt = clock(),
+        createdAt = if (rawApp.createdAt > 0L) rawApp.createdAt else now,
+        updatedAt = now,
         updatedByUid = uid
     )
     val validationError = StoreValidators.validateAppForSave(app, requireDownloadUrl = false)
@@ -109,7 +119,7 @@ class AdminRepository(
         "${DarkMaskConstants.NODE_FEATURED_APPS}/$appId" to null,
         "${DarkMaskConstants.NODE_PROTECTED_DOWNLOADS}/$appId" to null
     )
-    val (changePath, changeMap) = changeEntry("SAVE_DRAFT", app.name, "Saved draft v${app.version}", uid)
+    val (changePath, changeMap) = changeEntry("SAVE_DRAFT", app.name, "Saved draft v${app.version} (ID: $appId)", uid)
     updates[changePath] = changeMap
 
     return dbClient.applyMultiPathUpdate(updates).map { app }
@@ -117,12 +127,21 @@ class AdminRepository(
 
   suspend fun publishApp(rawApp: StoreApp): Result<StoreApp> {
     val uid = requireOwnerUid().getOrElse { return Result.failure(it) }
-    val appId = rawApp.id.ifBlank { StoreValidators.sanitizeFirebaseKey(rawApp.name) + "_" + (clock() % 10000) }
+    val appId = rawApp.id.trim().ifBlank { StoreValidators.sanitizeFirebaseKey(rawApp.name) + "_" + (clock() % 10000) }
+    val hydratedUrl = if (rawApp.isPaid && rawApp.apkDownloadUrl.isBlank()) {
+      dbClient.fetchProtectedDownloadUrl(appId).getOrNull().orEmpty()
+    } else {
+      rawApp.apkDownloadUrl
+    }
+    val now = clock()
     val app = rawApp.copy(
         id = appId,
+        apkDownloadUrl = hydratedUrl.trim(),
         publishStatus = DarkMaskConstants.PUBLISH_STATUS_PUBLISHED,
         currency = DarkMaskConstants.CURRENCY_CODE,
-        updatedAt = clock(),
+        hasProtectedDownload = rawApp.isPaid && hydratedUrl.isNotBlank(),
+        createdAt = if (rawApp.createdAt > 0L) rawApp.createdAt else now,
+        updatedAt = now,
         updatedByUid = uid
     )
     val validationError = StoreValidators.validateAppForSave(app, requireDownloadUrl = true)
@@ -136,6 +155,7 @@ class AdminRepository(
         "${DarkMaskConstants.NODE_PROTECTED_DOWNLOADS}/$appId" to if (app.isPaid) {
           mapOf(
               "apkDownloadUrl" to app.apkDownloadUrl.trim(),
+              "downloadUrl" to app.apkDownloadUrl.trim(),
               "updatedAt" to app.updatedAt,
               "updatedByUid" to uid
           )
@@ -146,7 +166,7 @@ class AdminRepository(
     val (changePath, changeMap) = changeEntry(
         "PUBLISH_APP",
         app.name,
-        "Published v${app.version} (${if (app.isPaid) StoreValidators.formatInr(app.effectivePrice) else "Free"})",
+        "Published v${app.version} (ID: $appId, ${if (app.isPaid) StoreValidators.formatInr(app.effectivePrice) else "Free"})",
         uid
     )
     updates[changePath] = changeMap
@@ -154,12 +174,61 @@ class AdminRepository(
     return dbClient.applyMultiPathUpdate(updates).map { app }
   }
 
+  suspend fun saveProtectedDownloadUrl(
+      appId: String,
+      rawUrl: String,
+      isPublished: Boolean
+  ): Result<String> {
+    val uid = requireOwnerUid().getOrElse { return Result.failure(it) }
+    val cleanId = appId.trim()
+    val cleanUrl = rawUrl.trim()
+    if (cleanId.isBlank()) {
+      return Result.failure(IllegalArgumentException("Save the app first before updating its protected URL."))
+    }
+    if (!StoreValidators.isValidRequiredHttpsUrl(cleanUrl)) {
+      return Result.failure(IllegalArgumentException("Protected APK URL must be a valid https:// link."))
+    }
+    val now = clock()
+    val serverTs = dbClient.serverTimestampValue()
+    val protectedPath = "${DarkMaskConstants.NODE_PROTECTED_DOWNLOADS}/$cleanId"
+    val appNode = if (isPublished) DarkMaskConstants.NODE_PUBLISHED_APPS else DarkMaskConstants.NODE_DRAFT_APPS
+    val updates = linkedMapOf<String, Any?>(
+        "$protectedPath/apkDownloadUrl" to cleanUrl,
+        "$protectedPath/downloadUrl" to cleanUrl,
+        "$protectedPath/updatedAt" to serverTs,
+        "$protectedPath/updatedByUid" to uid,
+        "$appNode/$cleanId/hasProtectedDownload" to true,
+        "$appNode/$cleanId/updatedAt" to now,
+        "$appNode/$cleanId/updatedByUid" to uid
+    )
+    if (!isPublished) {
+      updates["$appNode/$cleanId/apkDownloadUrl"] = cleanUrl
+      updates["$appNode/$cleanId/downloadUrl"] = cleanUrl
+    }
+    val (changePath, changeMap) = changeEntry(
+        "PROTECTED_URL_UPDATE",
+        cleanId,
+        "Updated protected APK URL at /protectedDownloads/$cleanId",
+        uid
+    )
+    updates[changePath] = changeMap
+    return dbClient.applyMultiPathUpdate(updates).map { cleanUrl }
+  }
+
   suspend fun unpublishApp(app: StoreApp): Result<StoreApp> {
     val uid = requireOwnerUid().getOrElse { return Result.failure(it) }
+    val hydratedUrl = if (app.isPaid && app.apkDownloadUrl.isBlank()) {
+      dbClient.fetchProtectedDownloadUrl(app.id).getOrNull().orEmpty()
+    } else {
+      app.apkDownloadUrl
+    }
+    val now = clock()
     val draft = app.copy(
+        apkDownloadUrl = hydratedUrl.trim(),
         publishStatus = DarkMaskConstants.PUBLISH_STATUS_DRAFT,
         featured = false,
-        updatedAt = clock()
+        updatedAt = now,
+        updatedByUid = uid
     )
     val updates = linkedMapOf<String, Any?>(
         "${DarkMaskConstants.NODE_DRAFT_APPS}/${app.id}" to draft.toMap(includeDownloadUrlInPublic = true),
@@ -192,12 +261,18 @@ class AdminRepository(
     if (featured && !app.isPublished) {
       return Result.failure(IllegalArgumentException("Publish the app before featuring it."))
     }
-    val updated = app.copy(featured = featured, updatedAt = clock())
+    val now = clock()
+    val updated = app.copy(featured = featured, updatedAt = now, updatedByUid = uid)
     val node = if (updated.isPublished) DarkMaskConstants.NODE_PUBLISHED_APPS else DarkMaskConstants.NODE_DRAFT_APPS
-    val appMap = updated.toMap(includeDownloadUrlInPublic = !(updated.isPublished && updated.isPaid))
     val updates = linkedMapOf<String, Any?>(
-        "$node/${updated.id}" to appMap,
-        "${DarkMaskConstants.NODE_FEATURED_APPS}/${updated.id}" to if (featured && updated.isPublished) appMap else null
+        "$node/${updated.id}/featured" to featured,
+        "$node/${updated.id}/updatedAt" to now,
+        "$node/${updated.id}/updatedByUid" to uid,
+        "${DarkMaskConstants.NODE_FEATURED_APPS}/${updated.id}" to if (featured && updated.isPublished) {
+          updated.toMap(includeDownloadUrlInPublic = !updated.isPaid)
+        } else {
+          null
+        }
     )
     val (changePath, changeMap) = changeEntry(
         if (featured) "FEATURE_APP" else "UNFEATURE_APP",
@@ -212,14 +287,17 @@ class AdminRepository(
 
   suspend fun toggleDownloads(app: StoreApp, enabled: Boolean): Result<StoreApp> {
     val uid = requireOwnerUid().getOrElse { return Result.failure(it) }
-    val updated = app.copy(downloadEnabled = enabled, updatedAt = clock())
+    val now = clock()
+    val updated = app.copy(downloadEnabled = enabled, updatedAt = now, updatedByUid = uid)
     val node = if (updated.isPublished) DarkMaskConstants.NODE_PUBLISHED_APPS else DarkMaskConstants.NODE_DRAFT_APPS
-    val appMap = updated.toMap(includeDownloadUrlInPublic = !(updated.isPublished && updated.isPaid))
     val updates = linkedMapOf<String, Any?>(
-        "$node/${updated.id}" to appMap
+        "$node/${updated.id}/downloadEnabled" to enabled,
+        "$node/${updated.id}/updatedAt" to now,
+        "$node/${updated.id}/updatedByUid" to uid
     )
     if (updated.isPublished && updated.featured) {
-      updates["${DarkMaskConstants.NODE_FEATURED_APPS}/${updated.id}"] = appMap
+      updates["${DarkMaskConstants.NODE_FEATURED_APPS}/${updated.id}/downloadEnabled"] = enabled
+      updates["${DarkMaskConstants.NODE_FEATURED_APPS}/${updated.id}/updatedAt"] = now
     }
     val (changePath, changeMap) = changeEntry(
         "TOGGLE_DOWNLOAD",
@@ -241,14 +319,24 @@ class AdminRepository(
       plans: List<SubscriptionPlan>
   ): Result<StoreApp> {
     val uid = requireOwnerUid().getOrElse { return Result.failure(it) }
+    val hydratedUrl = if (app.isPublished && isPaid && app.apkDownloadUrl.isBlank()) {
+      dbClient.fetchProtectedDownloadUrl(app.id).getOrNull().orEmpty()
+    } else {
+      app.apkDownloadUrl
+    }
+    val now = clock()
     val updated = app.copy(
+        apkDownloadUrl = hydratedUrl.trim(),
         isPaid = isPaid,
         price = if (isPaid) price.coerceAtLeast(0.0) else 0.0,
         discountPrice = if (isPaid) discountPrice.coerceAtLeast(0.0) else 0.0,
         purchaseAvailable = purchaseAvailable,
         currency = DarkMaskConstants.CURRENCY_CODE,
-        subscriptionPlans = plans,
-        updatedAt = clock()
+        subscriptionPlans = if (isPaid) plans else emptyList(),
+        hasProtectedDownload = isPaid && hydratedUrl.isNotBlank(),
+        createdAt = if (app.createdAt > 0L) app.createdAt else now,
+        updatedAt = now,
+        updatedByUid = uid
     )
     val validationError = StoreValidators.validateAppForSave(
         updated,
@@ -269,6 +357,7 @@ class AdminRepository(
       updates["${DarkMaskConstants.NODE_PROTECTED_DOWNLOADS}/${updated.id}"] = if (updated.isPaid) {
         mapOf(
             "apkDownloadUrl" to updated.apkDownloadUrl.trim(),
+            "downloadUrl" to updated.apkDownloadUrl.trim(),
             "updatedAt" to updated.updatedAt,
             "updatedByUid" to uid
         )

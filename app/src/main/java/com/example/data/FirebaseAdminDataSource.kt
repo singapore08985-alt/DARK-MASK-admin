@@ -285,24 +285,31 @@ class FirebaseAdminDatabaseClient(private val context: Context) : AdminDatabaseC
       var paymentRequestsSynced = false
       var paymentRequestsError: String? = null
       var protectedUrls = emptyMap<String, String>()
+      var protectedDownloadsError: String? = null
       var systemConfig = MainAiSystemConfig()
       var systemConfigSynced = false
       var systemConfigError: String? = null
       var changes = emptyList<RecentChange>()
+      var recentChangesError: String? = null
+
+      fun hydrateProtectedUrl(app: StoreApp): StoreApp {
+        val protectedUrl = protectedUrls[app.id].orEmpty()
+        return if (app.isPaid && app.apkDownloadUrl.isBlank() && protectedUrl.isNotBlank()) {
+          app.copy(apkDownloadUrl = protectedUrl, hasProtectedDownload = true)
+        } else if (app.isPaid && protectedUrl.isNotBlank() && !app.hasProtectedDownload) {
+          app.copy(hasProtectedDownload = true)
+        } else {
+          app
+        }
+      }
 
       fun emitSnapshot() {
-        val mergedPublished = published.map { app ->
-          val protectedUrl = protectedUrls[app.id].orEmpty()
-          if (app.isPaid && app.apkDownloadUrl.isBlank() && protectedUrl.isNotBlank()) {
-            app.copy(apkDownloadUrl = protectedUrl, hasProtectedDownload = true)
-          } else {
-            app
-          }
-        }
+        val mergedPublished = published.map(::hydrateProtectedUrl)
+        val mergedDrafts = drafts.map(::hydrateProtectedUrl)
         trySend(
             Result.success(
                 AdminDatabaseSnapshot(
-                    draftApps = drafts.sortedByDescending { it.updatedAt },
+                    draftApps = mergedDrafts.sortedByDescending { it.updatedAt },
                     publishedApps = mergedPublished.sortedByDescending { it.updatedAt },
                     featuredIds = featured,
                     categories = categories.sortedBy { it.name.lowercase() },
@@ -312,10 +319,12 @@ class FirebaseAdminDatabaseClient(private val context: Context) : AdminDatabaseC
                     paymentRequestsSynced = paymentRequestsSynced,
                     paymentRequestsError = paymentRequestsError,
                     protectedDownloadUrls = protectedUrls,
+                    protectedDownloadsError = protectedDownloadsError,
                     systemConfig = systemConfig,
                     systemConfigSynced = systemConfigSynced,
                     systemConfigError = systemConfigError,
-                    recentChanges = changes.sortedByDescending { it.timestamp }.take(40)
+                    recentChanges = changes.sortedByDescending { it.timestamp }.take(40),
+                    recentChangesError = recentChangesError
                 )
             )
         )
@@ -434,17 +443,38 @@ class FirebaseAdminDatabaseClient(private val context: Context) : AdminDatabaseC
             if (key.isNotBlank() && url.isNotBlank()) map[key] = url
           }
           protectedUrls = map
+          protectedDownloadsError = null
           emitSnapshot()
         }
 
         override fun onCancelled(error: DatabaseError) {
+          protectedDownloadsError = if (error.code == DatabaseError.PERMISSION_DENIED) {
+            "Permission denied on /protectedDownloads. Deploy updated database.rules.json in Firebase Console."
+          } else {
+            "/protectedDownloads: ${error.message.ifBlank { "Sync error" }}"
+          }
+          Log.e(TAG, protectedDownloadsError!!)
           emitSnapshot()
         }
       }
-      val changesListener = makeListener(DarkMaskConstants.NODE_RECENT_CHANGES) { snap ->
-        changes = snap.children.mapNotNull { child ->
-          val map = child.value as? Map<*, *> ?: return@mapNotNull null
-          RecentChange.fromMap(child.key.orEmpty(), map)
+      val changesListener = object : ValueEventListener {
+        override fun onDataChange(snapshot: DataSnapshot) {
+          changes = snapshot.children.mapNotNull { child ->
+            val map = child.value as? Map<*, *> ?: return@mapNotNull null
+            RecentChange.fromMap(child.key.orEmpty(), map)
+          }
+          recentChangesError = null
+          emitSnapshot()
+        }
+
+        override fun onCancelled(error: DatabaseError) {
+          recentChangesError = if (error.code == DatabaseError.PERMISSION_DENIED) {
+            "Permission denied on /recentChanges. Deploy updated database.rules.json in Firebase Console → Realtime Database → Rules."
+          } else {
+            "/recentChanges: ${error.message.ifBlank { "Sync error" }}"
+          }
+          Log.e(TAG, recentChangesError!!)
+          emitSnapshot()
         }
       }
 
@@ -494,12 +524,16 @@ class FirebaseAdminDatabaseClient(private val context: Context) : AdminDatabaseC
                 val signedInUid = runCatching {
                   DarkMaskFirebaseInitializer.ensureInitialized(context)?.let { FirebaseAuth.getInstance(it).currentUser?.uid }
                 }.getOrNull()
+                val topPaths = updates.keys
+                    .map { "/" + it.substringBefore("/") }
+                    .distinct()
+                    .joinToString(", ")
                 val uidNote = if (signedInUid.isNullOrBlank()) {
                   "No signed-in Firebase Auth user detected."
                 } else if (signedInUid != DarkMaskConstants.AUTHORIZED_ADMIN_UID) {
                   "Signed-in UID ($signedInUid) does not match authorized owner UID (${DarkMaskConstants.AUTHORIZED_ADMIN_UID})."
                 } else {
-                  "Signed-in UID matches owner, so publish the updated database.rules.json in Firebase Console."
+                  "Signed-in UID matches owner; publish updated database.rules.json in Firebase Console (paths: $topPaths)."
                 }
                 "Permission denied by Firebase Security Rules. $uidNote"
               } else {

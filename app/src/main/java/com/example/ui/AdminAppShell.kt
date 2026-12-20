@@ -171,7 +171,10 @@ private fun AuthorizedAdminShell(
   }
 
   val allApps = remember(state.snapshot.publishedApps, state.snapshot.draftApps) {
-    (state.snapshot.publishedApps + state.snapshot.draftApps).sortedByDescending { it.updatedAt }
+    (state.snapshot.draftApps + state.snapshot.publishedApps)
+        .associateBy { it.id }
+        .values
+        .sortedByDescending { it.updatedAt }
   }
   val pendingPaymentsCount = remember(state.snapshot.paymentRequests) {
     state.snapshot.paymentRequests.count { it.effectiveStatus() == PaymentStatus.PENDING }
@@ -198,6 +201,7 @@ private fun AuthorizedAdminShell(
             if (state.activeTab == AdminDestination.DASHBOARD || state.activeTab == AdminDestination.APPS) {
               FloatingActionButton(
                   onClick = {
+                    viewModel.clearAppEditorError()
                     appBeingEdited = null
                     showAppEditor = true
                   },
@@ -420,7 +424,8 @@ private fun AuthorizedAdminShell(
                     adminEmail = adminEmail,
                     metrics = state.metrics,
                     recentChanges = state.snapshot.recentChanges,
-                    syncError = state.syncError,
+                    recentChangesError = state.snapshot.recentChangesError,
+                    syncError = state.syncError ?: state.snapshot.protectedDownloadsError,
                     aiMaintenanceEnabled = state.snapshot.systemConfig.maintenance.enabled,
                     aiConfigSynced = state.snapshot.systemConfigSynced,
                     pendingPaymentsCount = pendingPaymentsCount,
@@ -430,6 +435,7 @@ private fun AuthorizedAdminShell(
                     onNavigate = viewModel::selectTab,
                     onOpenPaymentRequests = viewModel::openPaymentRequests,
                     onNewApp = {
+                      viewModel.clearAppEditorError()
                       appBeingEdited = null
                       showAppEditor = true
                     }
@@ -473,11 +479,18 @@ private fun AuthorizedAdminShell(
                     publishedApps = state.snapshot.publishedApps,
                     draftApps = state.snapshot.draftApps,
                     categories = state.snapshot.categories,
+                    protectedDownloadsError = state.snapshot.protectedDownloadsError,
                     onEditApp = { app ->
-                      appBeingEdited = app
+                      viewModel.clearAppEditorError()
+                      val hydrated = if (app.isPaid && app.apkDownloadUrl.isBlank()) {
+                        val protectedUrl = state.snapshot.protectedDownloadUrls[app.id].orEmpty()
+                        if (protectedUrl.isNotBlank()) app.copy(apkDownloadUrl = protectedUrl, hasProtectedDownload = true) else app
+                      } else app
+                      appBeingEdited = hydrated
                       showAppEditor = true
                     },
                     onCreateApp = {
+                      viewModel.clearAppEditorError()
                       appBeingEdited = null
                       showAppEditor = true
                     },
@@ -489,8 +502,11 @@ private fun AuthorizedAdminShell(
                 )
                 AdminDestination.PRICING -> PricingScreen(
                     apps = allApps,
-                    onUpdatePricing = { app, isPaid, price, discount, available, plans ->
-                      viewModel.updatePricing(app, isPaid, price, discount, available, plans)
+                    isSaving = state.isBusy,
+                    externalError = state.pricingEditorError,
+                    onClearError = viewModel::clearPricingEditorError,
+                    onUpdatePricing = { app, isPaid, price, discount, available, plans, onDone ->
+                      viewModel.updatePricing(app, isPaid, price, discount, available, plans, onDone)
                     }
                 )
                 AdminDestination.CATEGORIES -> CategoriesScreen(
@@ -539,10 +555,21 @@ private fun AuthorizedAdminShell(
   }
 
   if (showAppEditor) {
+    val activeProtectedUrl = appBeingEdited?.id?.let { state.snapshot.protectedDownloadUrls[it] }.orEmpty()
     AppEditorBottomSheet(
         initialApp = appBeingEdited,
         categories = state.snapshot.categories,
-        onDismiss = { showAppEditor = false },
+        protectedDownloadUrl = activeProtectedUrl,
+        isSaving = state.isBusy,
+        externalError = state.appEditorError,
+        onClearExternalError = viewModel::clearAppEditorError,
+        onSaveProtectedUrl = { appId, url, isPublished, onSaved ->
+          viewModel.saveProtectedDownloadUrl(appId, url, isPublished, onSaved)
+        },
+        onDismiss = {
+          viewModel.clearAppEditorError()
+          showAppEditor = false
+        },
         onSaveDraft = { app ->
           viewModel.saveDraftApp(app) { showAppEditor = false }
         },

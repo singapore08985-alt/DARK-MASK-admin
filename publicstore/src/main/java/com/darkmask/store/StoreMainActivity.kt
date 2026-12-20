@@ -29,7 +29,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Apps
@@ -459,7 +461,10 @@ fun PublicStoreScreen(viewModel: PublicStoreViewModel) {
     }
   }
 
-  selectedApp?.let { app ->
+  val liveSelectedApp = selectedApp?.let { sel ->
+    state.publishedApps.firstOrNull { it.id == sel.id } ?: sel
+  }
+  liveSelectedApp?.let { app ->
     if (app.isPaid) {
       PaidAppPurchaseSheet(
           app = app,
@@ -485,17 +490,52 @@ fun PublicStoreScreen(viewModel: PublicStoreViewModel) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-          Text(app.name, style = MaterialTheme.typography.headlineMedium, color = StoreText)
-          Text("${app.category} • Version ${app.version} • Free", style = MaterialTheme.typography.labelSmall, color = StoreEmerald)
+          Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(12.dp)
+          ) {
+            AppLogoBox(app)
+            Column(modifier = Modifier.weight(1f)) {
+              Text(app.name, style = MaterialTheme.typography.headlineMedium, color = StoreText)
+              val meta = buildList {
+                add(app.category)
+                add("Version ${app.version}")
+                if (app.fileSize.isNotBlank() && app.fileSize != "—") add(app.fileSize)
+                add("Free")
+              }.joinToString(" • ")
+              Text(meta, style = MaterialTheme.typography.labelSmall, color = StoreEmerald)
+            }
+          }
           if (app.description.isNotBlank()) {
             Text(app.description, style = MaterialTheme.typography.bodyMedium, color = StoreTextMuted)
           }
-          val canDownload = state.settings.downloadsEnabled && app.downloadEnabled &&
-              StoreValidators.isValidRequiredHttpsUrl(app.apkDownloadUrl)
+          if (app.updateNotes.isNotBlank()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(StoreCard)
+                    .border(1.dp, StoreBorder, RoundedCornerShape(12.dp))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+              Text("What's New", style = MaterialTheme.typography.labelLarge, color = StoreBlue)
+              Text(app.updateNotes, style = MaterialTheme.typography.bodySmall, color = StoreTextMuted)
+            }
+          }
+          val downloadsAllowed = state.settings.downloadsEnabled && app.downloadEnabled
+          val hasValidUrl = StoreValidators.isValidRequiredHttpsUrl(app.apkDownloadUrl)
+          val canDownload = downloadsAllowed && hasValidUrl
+          val buttonLabel = when {
+            !downloadsAllowed -> "Downloads Paused"
+            !hasValidUrl -> "APK Link Unavailable"
+            else -> "Download APK"
+          }
           Button(
               onClick = { handlePrimaryAction(app) },
               enabled = canDownload,
@@ -507,7 +547,7 @@ fun PublicStoreScreen(viewModel: PublicStoreViewModel) {
           ) {
             Icon(Icons.Rounded.CloudDownload, contentDescription = null)
             Spacer(Modifier.width(8.dp))
-            Text(if (canDownload) "Download APK" else "Downloads Paused")
+            Text(buttonLabel)
           }
         }
       }
@@ -639,16 +679,23 @@ private fun actionButtonStyle(
     accessState: PaidAppAccessState,
     downloadsAllowed: Boolean
 ): ActionStyle = when (accessState) {
-  PaidAppAccessState.FREE -> ActionStyle(
-      label = "Download",
-      bg = StorePurple,
-      fg = StoreText,
-      enabled = downloadsAllowed && StoreValidators.isValidRequiredHttpsUrl(app.apkDownloadUrl)
-  )
+  PaidAppAccessState.FREE -> {
+    val hasValidUrl = StoreValidators.isValidRequiredHttpsUrl(app.apkDownloadUrl)
+    ActionStyle(
+        label = when {
+          !downloadsAllowed -> "Paused"
+          !hasValidUrl -> "Unavailable"
+          else -> "Download"
+        },
+        bg = if (downloadsAllowed && hasValidUrl) StorePurple else StoreBorder,
+        fg = if (downloadsAllowed && hasValidUrl) StoreText else StoreTextMuted,
+        enabled = downloadsAllowed && hasValidUrl
+    )
+  }
   PaidAppAccessState.ACTIVE -> ActionStyle(
-      label = "Download",
-      bg = StoreEmerald,
-      fg = StoreBg,
+      label = if (downloadsAllowed) "Download" else "Paused",
+      bg = if (downloadsAllowed) StoreEmerald else StoreBorder,
+      fg = if (downloadsAllowed) StoreBg else StoreTextMuted,
       enabled = downloadsAllowed
   )
   PaidAppAccessState.PENDING -> ActionStyle(

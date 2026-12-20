@@ -94,6 +94,7 @@ fun DashboardScreen(
     aiConfigSynced: Boolean = false,
     pendingPaymentsCount: Int = 0,
     unreadPaymentsCount: Int = 0,
+    recentChangesError: String? = null,
     onOpenPaymentRequests: () -> Unit = {}
 ) {
   val statusTint = when (metrics.storeStatus) {
@@ -494,6 +495,48 @@ fun DashboardScreen(
             style = MaterialTheme.typography.labelSmall,
             color = TextMuted
         )
+      }
+    }
+
+    if (!recentChangesError.isNullOrBlank()) {
+      item {
+        GlassCard(
+            modifier = Modifier.testTag("recent_changes_error_card"),
+            accentBrush = Brush.linearGradient(
+                listOf(AmberGlow.copy(alpha = 0.7f), CrimsonGlow.copy(alpha = 0.55f))
+            ),
+            contentPadding = PaddingValues(16.dp)
+        ) {
+          Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                  text = "/recentChanges Sync Warning",
+                  style = MaterialTheme.typography.titleMedium,
+                  color = AmberGlow
+              )
+              Spacer(Modifier.height(4.dp))
+              Text(
+                  text = recentChangesError,
+                  style = MaterialTheme.typography.bodySmall,
+                  color = TextSecondary
+              )
+            }
+            IconButton(
+                onClick = onRetrySync,
+                modifier = Modifier.testTag("recent_changes_retry_button")
+            ) {
+              Icon(
+                  imageVector = Icons.Rounded.Refresh,
+                  contentDescription = "Retry recent changes sync",
+                  tint = AmberGlow
+              )
+            }
+          }
+        }
       }
     }
 

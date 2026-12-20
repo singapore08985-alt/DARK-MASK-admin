@@ -99,8 +99,11 @@ class FirebasePublicDataSource(
 
   private fun databaseOrNull(): FirebaseDatabase? {
     val app = firebaseAppOrNull() ?: return null
+    val normalizedUrl = DarkMaskConstants.FIREBASE_DATABASE_URL.trimEnd('/')
     return runCatching {
-      FirebaseDatabase.getInstance(app, DarkMaskConstants.FIREBASE_DATABASE_URL)
+      FirebaseDatabase.getInstance(app, normalizedUrl)
+    }.recoverCatching {
+      FirebaseDatabase.getInstance(app)
     }.getOrNull()
   }
 

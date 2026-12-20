@@ -85,6 +85,8 @@ data class AdminUiState(
     val isVerifyingUpdate: Boolean = false,
     val updateVerification: UpdateVerificationReport? = null,
     val syncError: String? = null,
+    val appEditorError: String? = null,
+    val pricingEditorError: String? = null,
     val snackbarMessage: String? = null,
     val activeTab: AdminDestination = AdminDestination.DASHBOARD
 )
@@ -232,6 +234,14 @@ class AdminViewModel(
     _uiState.update { it.copy(snackbarMessage = null) }
   }
 
+  fun clearAppEditorError() {
+    _uiState.update { it.copy(appEditorError = null) }
+  }
+
+  fun clearPricingEditorError() {
+    _uiState.update { it.copy(pricingEditorError = null) }
+  }
+
   fun retrySync() {
     if (_uiState.value.session is AdminSessionState.Authorized) {
       startRealtimeSync()
@@ -305,30 +315,96 @@ class AdminViewModel(
     }
   }
 
-  fun saveDraftApp(app: StoreApp, onDone: () -> Unit = {}) = runAction("Draft saved securely") {
-    repository.saveDraftApp(app).also { if (it.isSuccess) onDone() }
+  fun saveDraftApp(app: StoreApp, onDone: () -> Unit = {}) {
+    viewModelScope.launch {
+      _uiState.update { it.copy(isBusy = true, appEditorError = null) }
+      repository.saveDraftApp(app).fold(
+          onSuccess = { saved ->
+            _uiState.update {
+              it.copy(
+                  isBusy = false,
+                  appEditorError = null,
+                  snackbarMessage = "Draft '${saved.name}' saved (ID: ${saved.id})"
+              )
+            }
+            onDone()
+          },
+          onFailure = { error ->
+            val msg = error.message ?: "Failed to save draft to Firebase."
+            _uiState.update { it.copy(isBusy = false, appEditorError = msg, snackbarMessage = msg) }
+          }
+      )
+    }
   }
 
-  fun publishApp(app: StoreApp, onDone: () -> Unit = {}) = runAction("Published to App Store") {
-    repository.publishApp(app).also { if (it.isSuccess) onDone() }
+  fun publishApp(app: StoreApp, onDone: () -> Unit = {}) {
+    viewModelScope.launch {
+      _uiState.update { it.copy(isBusy = true, appEditorError = null) }
+      repository.publishApp(app).fold(
+          onSuccess = { saved ->
+            _uiState.update {
+              it.copy(
+                  isBusy = false,
+                  appEditorError = null,
+                  snackbarMessage = "Published '${saved.name}' (ID: ${saved.id}) to App Store!"
+              )
+            }
+            onDone()
+          },
+          onFailure = { error ->
+            val msg = error.message ?: "Failed to publish app to Firebase."
+            _uiState.update { it.copy(isBusy = false, appEditorError = msg, snackbarMessage = msg) }
+          }
+      )
+    }
   }
 
-  fun unpublishApp(app: StoreApp) = runAction("Moved to private drafts") {
+  fun saveProtectedDownloadUrl(
+      appId: String,
+      rawUrl: String,
+      isPublished: Boolean,
+      onDone: (String) -> Unit = {}
+  ) {
+    viewModelScope.launch {
+      _uiState.update { it.copy(isBusy = true, appEditorError = null) }
+      repository.saveProtectedDownloadUrl(appId, rawUrl, isPublished).fold(
+          onSuccess = { savedUrl ->
+            _uiState.update { current ->
+              current.copy(
+                  isBusy = false,
+                  appEditorError = null,
+                  snapshot = current.snapshot.copy(
+                      protectedDownloadUrls = current.snapshot.protectedDownloadUrls + (appId to savedUrl)
+                  ),
+                  snackbarMessage = "Saved protected APK URL at /protectedDownloads/$appId"
+              )
+            }
+            onDone(savedUrl)
+          },
+          onFailure = { error ->
+            val msg = error.message ?: "Failed to save protected APK URL."
+            _uiState.update { it.copy(isBusy = false, appEditorError = msg, snackbarMessage = msg) }
+          }
+      )
+    }
+  }
+
+  fun unpublishApp(app: StoreApp) = runAction("Moved '${app.name}' to private drafts") {
     repository.unpublishApp(app)
   }
 
-  fun deleteApp(app: StoreApp) = runAction("App deleted") {
+  fun deleteApp(app: StoreApp) = runAction("App '${app.name}' deleted") {
     repository.deleteApp(app)
   }
 
   fun toggleFeatured(app: StoreApp, featured: Boolean) = runAction(
-      if (featured) "Added to Featured apps" else "Removed from Featured apps"
+      if (featured) "Added '${app.name}' to Featured apps" else "Removed '${app.name}' from Featured apps"
   ) {
     repository.toggleFeatured(app, featured)
   }
 
   fun toggleDownloads(app: StoreApp, enabled: Boolean) = runAction(
-      if (enabled) "Downloads enabled" else "Downloads disabled"
+      if (enabled) "Downloads enabled for '${app.name}'" else "Downloads disabled for '${app.name}'"
   ) {
     repository.toggleDownloads(app, enabled)
   }
@@ -341,9 +417,26 @@ class AdminViewModel(
       purchaseAvailable: Boolean,
       plans: List<SubscriptionPlan>,
       onDone: () -> Unit = {}
-  ) = runAction("INR pricing updated live") {
-    repository.updatePricing(app, isPaid, price, discountPrice, purchaseAvailable, plans)
-        .also { if (it.isSuccess) onDone() }
+  ) {
+    viewModelScope.launch {
+      _uiState.update { it.copy(isBusy = true, pricingEditorError = null) }
+      repository.updatePricing(app, isPaid, price, discountPrice, purchaseAvailable, plans).fold(
+          onSuccess = { saved ->
+            _uiState.update {
+              it.copy(
+                  isBusy = false,
+                  pricingEditorError = null,
+                  snackbarMessage = "Pricing updated live for '${saved.name}'!"
+              )
+            }
+            onDone()
+          },
+          onFailure = { error ->
+            val msg = error.message ?: "Failed to update pricing in Firebase."
+            _uiState.update { it.copy(isBusy = false, pricingEditorError = msg, snackbarMessage = msg) }
+          }
+      )
+    }
   }
 
   fun saveCategory(category: StoreCategory, onDone: () -> Unit = {}) = runAction("Category saved") {

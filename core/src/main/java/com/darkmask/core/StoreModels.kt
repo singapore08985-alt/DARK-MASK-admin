@@ -110,6 +110,20 @@ data class StoreApp(
     val cleanDiscount = if (isPaid) discountPrice.coerceAtLeast(0.0) else 0.0
     val effectiveCreatedAt = if (createdAt > 0L) createdAt else updatedAt
 
+    val safePlansMap = linkedMapOf<String, Map<String, Any>>()
+    subscriptionPlans.forEachIndexed { index, plan ->
+      val baseKey = StoreValidators.sanitizeFirebaseKey(
+          plan.id.ifBlank { "plan_${plan.durationDays}d_${index + 1}" }
+      )
+      var key = baseKey
+      var suffix = 2
+      while (safePlansMap.containsKey(key)) {
+        key = "${baseKey}_$suffix"
+        suffix++
+      }
+      safePlansMap[key] = plan.copy(id = key).toMap()
+    }
+
     return linkedMapOf(
         // Admin APK schema fields
         "id" to id,
@@ -128,7 +142,7 @@ data class StoreApp(
         "downloadEnabled" to downloadEnabled,
         "purchaseAvailable" to purchaseAvailable,
         "currency" to DarkMaskConstants.CURRENCY_CODE,
-        "subscriptionPlans" to subscriptionPlans.associate { it.id to it.toMap() },
+        "subscriptionPlans" to safePlansMap,
         // Existing Infotech Success App Store live database schema fields
         "title" to cleanName,
         "iconUrl" to cleanLogo,

@@ -114,4 +114,44 @@ class PublicStoreSyncTest {
     assertEquals("ai", categories.first { it.id == "cat-ai" }.icon)
     assertEquals("security", categories.first { it.id == "cat-vpn" }.icon)
   }
+
+  @Test
+  fun `public store reflects republished paid app metadata and plans immediately`() {
+    val republishedJson = """
+      {
+        "ff_panel_1155": {
+          "name": "FF Panel Pro v2",
+          "category": "Tools",
+          "version": "2.1.0",
+          "isPaid": true,
+          "purchaseAvailable": true,
+          "currency": "INR",
+          "price": 599,
+          "discountPrice": 349,
+          "featured": true,
+          "downloadEnabled": true,
+          "published": true,
+          "publishStatus": "published",
+          "apkDownloadUrl": "",
+          "hasProtectedDownload": true,
+          "subscriptionPlans": {
+            "plan_7_days": {"id": "plan_7_days", "label": "7 Days", "durationDays": 7, "price": 149, "offerPrice": 99, "enabled": true},
+            "plan_30_days": {"id": "plan_30_days", "label": "30 Days", "durationDays": 30, "price": 599, "offerPrice": 349, "enabled": true}
+          }
+        }
+      }
+    """.trimIndent()
+
+    val apps = RtdbJsonParser.parseAppsMap(republishedJson)
+    assertEquals(1, apps.size)
+    val app = apps.first()
+    assertEquals("ff_panel_1155", app.id)
+    assertEquals("FF Panel Pro v2", app.name)
+    assertEquals("2.1.0", app.version)
+    assertTrue(app.isPaid)
+    assertTrue(app.featured)
+    assertEquals(349.0, app.effectivePrice, 0.001)
+    assertEquals(2, app.subscriptionPlans.size)
+    assertEquals("", app.apkDownloadUrl)
+  }
 }

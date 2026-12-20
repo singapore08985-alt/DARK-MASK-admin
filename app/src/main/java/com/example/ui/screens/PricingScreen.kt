@@ -81,9 +81,13 @@ fun PricingScreen(
         price: Double,
         discountPrice: Double,
         purchaseAvailable: Boolean,
-        plans: List<SubscriptionPlan>
+        plans: List<SubscriptionPlan>,
+        onDone: () -> Unit
     ) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isSaving: Boolean = false,
+    externalError: String? = null,
+    onClearError: () -> Unit = {}
 ) {
   var editingApp by remember { mutableStateOf<StoreApp?>(null) }
 
@@ -209,10 +213,17 @@ fun PricingScreen(
   editingApp?.let { target ->
     PricingEditorSheet(
         app = target,
-        onDismiss = { editingApp = null },
-        onSave = { isPaid, price, discount, purchaseAvailable, plans ->
-          onUpdatePricing(target, isPaid, price, discount, purchaseAvailable, plans)
+        isSaving = isSaving,
+        externalError = externalError,
+        onClearExternalError = onClearError,
+        onDismiss = {
+          onClearError()
           editingApp = null
+        },
+        onSave = { isPaid, price, discount, purchaseAvailable, plans ->
+          onUpdatePricing(target, isPaid, price, discount, purchaseAvailable, plans) {
+            editingApp = null
+          }
         }
     )
   }
@@ -222,24 +233,45 @@ fun PricingScreen(
 @Composable
 private fun PricingEditorSheet(
     app: StoreApp,
+    isSaving: Boolean,
+    externalError: String?,
+    onClearExternalError: () -> Unit,
     onDismiss: () -> Unit,
     onSave: (Boolean, Double, Double, Boolean, List<SubscriptionPlan>) -> Unit
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-  var isPaid by remember { mutableStateOf(app.isPaid) }
-  var priceText by remember { mutableStateOf(app.price.takeIf { it > 0 }?.toString().orEmpty()) }
-  var discountText by remember { mutableStateOf(app.discountPrice.takeIf { it > 0 }?.toString().orEmpty()) }
-  var purchaseAvailable by remember { mutableStateOf(app.purchaseAvailable) }
-  val plans = remember { mutableStateListOf<SubscriptionPlan>().apply { addAll(app.subscriptionPlans) } }
+  var isPaid by remember(app.id) { mutableStateOf(app.isPaid) }
+  var priceText by remember(app.id) { mutableStateOf(app.price.takeIf { it > 0 }?.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() }.orEmpty()) }
+  var discountText by remember(app.id) { mutableStateOf(app.discountPrice.takeIf { it > 0 }?.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() }.orEmpty()) }
+  var purchaseAvailable by remember(app.id) { mutableStateOf(app.purchaseAvailable) }
+  val plans = remember(app.id) { mutableStateListOf<SubscriptionPlan>().apply { addAll(app.subscriptionPlans) } }
 
-  var customLabel by remember { mutableStateOf("") }
-  var customDays by remember { mutableStateOf("") }
-  var customPrice by remember { mutableStateOf("") }
-  var customDiscount by remember { mutableStateOf("") }
-  var errorText by remember { mutableStateOf<String?>(null) }
+  var customLabel by remember(app.id) { mutableStateOf("") }
+  var customDays by remember(app.id) { mutableStateOf("") }
+  var customPrice by remember(app.id) { mutableStateOf("") }
+  var customDiscount by remember(app.id) { mutableStateOf("") }
+  var errorText by remember(app.id) { mutableStateOf<String?>(null) }
+  var statusInfo by remember(app.id) { mutableStateOf<String?>(null) }
+
+  fun addOrEnablePreset(days: Int, label: String, price: Double, defaultId: String) {
+    val idx = plans.indexOfFirst { it.durationDays == days }
+    if (idx >= 0) {
+      if (!plans[idx].enabled) {
+        plans[idx] = plans[idx].copy(enabled = true)
+        statusInfo = "Re-enabled existing $days-day plan."
+      } else {
+        statusInfo = "$days-day plan is already added."
+      }
+      errorText = null
+      return
+    }
+    plans.add(SubscriptionPlan(defaultId, label, days, price, 0.0, true))
+    statusInfo = "Added $label (₹${price.toInt()})."
+    errorText = null
+  }
 
   ModalBottomSheet(
-      onDismissRequest = onDismiss,
+      onDismissRequest = { if (!isSaving) onDismiss() },
       sheetState = sheetState,
       containerColor = ObsidianSurface
   ) {
@@ -289,11 +321,7 @@ private fun PricingEditorSheet(
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           item {
             AssistChip(
-                onClick = {
-                  if (plans.none { it.durationDays == 1 }) {
-                    plans.add(SubscriptionPlan("plan_1d_${System.currentTimeMillis() % 1000}", "1 Day Pass", 1, 29.0, 0.0, true))
-                  }
-                },
+                onClick = { addOrEnablePreset(1, "1 Day Pass", 29.0, "plan_1_day") },
                 label = { Text("+ 1 Day") },
                 leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp)) },
                 modifier = Modifier.testTag("add_plan_1_day")
@@ -301,11 +329,7 @@ private fun PricingEditorSheet(
           }
           item {
             AssistChip(
-                onClick = {
-                  if (plans.none { it.durationDays == 7 }) {
-                    plans.add(SubscriptionPlan("plan_7d_${System.currentTimeMillis() % 1000}", "7 Days Pro", 7, 149.0, 0.0, true))
-                  }
-                },
+                onClick = { addOrEnablePreset(7, "7 Days Pro", 149.0, "plan_7_days") },
                 label = { Text("+ 7 Days") },
                 leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp)) },
                 modifier = Modifier.testTag("add_plan_7_days")
@@ -313,11 +337,7 @@ private fun PricingEditorSheet(
           }
           item {
             AssistChip(
-                onClick = {
-                  if (plans.none { it.durationDays == 30 }) {
-                    plans.add(SubscriptionPlan("plan_30d_${System.currentTimeMillis() % 1000}", "30 Days Unlimited", 30, 399.0, 0.0, true))
-                  }
-                },
+                onClick = { addOrEnablePreset(30, "30 Days Unlimited", 399.0, "plan_30_days") },
                 label = { Text("+ 30 Days") },
                 leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp)) },
                 modifier = Modifier.testTag("add_plan_30_days")
@@ -405,48 +425,78 @@ private fun PricingEditorSheet(
           AssistChip(
               onClick = {
                 val days = customDays.toIntOrNull()
-                val p = customPrice.toDoubleOrNull()
-                val d = customDiscount.toDoubleOrNull() ?: 0.0
-                if (customLabel.isBlank() || days == null || days <= 0 || p == null || p <= 0.0) {
-                  errorText = "Enter valid plan label, days (>0), and INR price (>0)."
-                } else {
-                  plans.add(
-                      SubscriptionPlan(
-                          id = "plan_${days}d_${System.currentTimeMillis() % 10000}",
-                          label = customLabel.trim(),
-                          durationDays = days,
-                          price = p,
-                          discountPrice = if (d in 0.01..(p - 0.01)) d else 0.0,
-                          enabled = true
-                      )
-                  )
-                  customLabel = ""
-                  customDays = ""
-                  customPrice = ""
-                  customDiscount = ""
-                  errorText = null
+                val p = customPrice.replace("₹", "").replace(",", "").trim().toDoubleOrNull()
+                val d = if (customDiscount.isBlank()) 0.0 else customDiscount.replace("₹", "").replace(",", "").trim().toDoubleOrNull()
+                when {
+                  customLabel.isBlank() || days == null || days <= 0 || p == null || p <= 0.0 -> {
+                    errorText = "Enter valid plan label, days (>0), and INR price (>0)."
+                  }
+                  d == null || d < 0.0 -> {
+                    errorText = "Offer price must be a valid number in INR."
+                  }
+                  d > 0.0 && d >= p -> {
+                    errorText = "Offer price must be less than plan price."
+                  }
+                  else -> {
+                    val baseId = StoreValidators.sanitizeFirebaseKey("plan_${days}d_${customLabel.trim()}")
+                    var uniqueId = baseId
+                    var counter = 2
+                    while (plans.any { it.id == uniqueId }) {
+                      uniqueId = "${baseId}_$counter"
+                      counter++
+                    }
+                    plans.add(
+                        SubscriptionPlan(
+                            id = uniqueId,
+                            label = customLabel.trim(),
+                            durationDays = days,
+                            price = p,
+                            discountPrice = d,
+                            enabled = true
+                        )
+                    )
+                    statusInfo = "Added custom plan '${customLabel.trim()}'."
+                    customLabel = ""
+                    customDays = ""
+                    customPrice = ""
+                    customDiscount = ""
+                    errorText = null
+                  }
                 }
               },
               label = { Text("Add Custom Plan") },
-              leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp)) }
+              leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp)) },
+              modifier = Modifier.testTag("add_custom_plan_chip")
           )
         }
       }
 
-      if (!errorText.isNullOrBlank()) {
-        Text(errorText!!, style = MaterialTheme.typography.bodySmall, color = CrimsonGlow)
+      val displayError = errorText ?: externalError
+      if (!displayError.isNullOrBlank()) {
+        Text(displayError, style = MaterialTheme.typography.bodySmall, color = CrimsonGlow)
+      } else if (!statusInfo.isNullOrBlank()) {
+        Text(statusInfo!!, style = MaterialTheme.typography.bodySmall, color = EmeraldGlow)
       }
 
       NeonGradientButton(
-          text = "Save INR Pricing",
+          text = if (isSaving) "Saving..." else "Save INR Pricing",
           icon = Icons.Rounded.Save,
+          enabled = !isSaving,
           onClick = {
-            val basePrice = priceText.toDoubleOrNull() ?: 0.0
-            val discPrice = discountText.toDoubleOrNull() ?: 0.0
-            if (isPaid && discPrice > 0.0 && basePrice > 0.0 && discPrice >= basePrice) {
-              errorText = "Discount price must be less than original price."
-            } else {
-              onSave(isPaid, basePrice, discPrice, purchaseAvailable, plans.toList())
+            val basePrice = if (priceText.isBlank()) 0.0 else priceText.replace("₹", "").replace(",", "").trim().toDoubleOrNull()
+            val discPrice = if (discountText.isBlank()) 0.0 else discountText.replace("₹", "").replace(",", "").trim().toDoubleOrNull()
+            when {
+              isPaid && (basePrice == null || discPrice == null) -> {
+                errorText = "Enter valid INR numbers for price and discount."
+              }
+              isPaid && (discPrice ?: 0.0) > 0.0 && (basePrice ?: 0.0) > 0.0 && (discPrice ?: 0.0) >= (basePrice ?: 0.0) -> {
+                errorText = "Discount price must be less than original price."
+              }
+              else -> {
+                errorText = null
+                onClearExternalError()
+                onSave(isPaid, basePrice ?: 0.0, discPrice ?: 0.0, purchaseAvailable, plans.toList())
+              }
             }
           },
           modifier = Modifier

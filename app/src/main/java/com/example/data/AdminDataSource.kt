@@ -27,10 +27,12 @@ data class AdminDatabaseSnapshot(
     val paymentRequestsSynced: Boolean = false,
     val paymentRequestsError: String? = null,
     val protectedDownloadUrls: Map<String, String> = emptyMap(),
+    val protectedDownloadsError: String? = null,
     val systemConfig: MainAiSystemConfig = MainAiSystemConfig(),
     val systemConfigSynced: Boolean = false,
     val systemConfigError: String? = null,
-    val recentChanges: List<RecentChange> = emptyList()
+    val recentChanges: List<RecentChange> = emptyList(),
+    val recentChangesError: String? = null
 )
 
 interface AdminAuthClient {
