@@ -23,7 +23,7 @@ class FirebaseInitDiagnosticTest {
   @Test
   fun `verify google-services resources and Firebase initialization`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
-    assertEquals("com.aistudio.darkmask.admwxq", context.packageName)
+    assertEquals("Unexpected test packageName", "com.aistudio.darkmask.admwxq", context.packageName)
 
     val projectId = context.getString(R.string.project_id)
     val dbUrl = context.getString(R.string.firebase_database_url)
@@ -31,23 +31,32 @@ class FirebaseInitDiagnosticTest {
     val apiKey = context.getString(R.string.google_api_key)
     println("PKG=${context.packageName} PROJECT=$projectId URL=$dbUrl APP_ID=$appId")
 
-    assertEquals(DarkMaskConstants.FIREBASE_PROJECT_ID, projectId)
-    assertEquals("1:993200165413:android:f033e1b16e82101b48a5cc", appId)
-    assertTrue(dbUrl.startsWith("https://dark-mask-ai-r-default-rtdb.firebaseio.com"))
+    assertEquals("project_id mismatch in google-services.json", DarkMaskConstants.FIREBASE_PROJECT_ID, projectId)
+    assertEquals(
+        "google_app_id mismatch in google-services.json",
+        "1:993200165413:android:f033e1b16e82101b48a5cc",
+        appId
+    )
+    assertTrue(
+        "firebase_database_url mismatch (actual='$dbUrl')",
+        dbUrl.trimEnd('/') == DarkMaskConstants.FIREBASE_DATABASE_URL.trimEnd('/')
+    )
     assertTrue("google_api_key resource must not be empty", apiKey.isNotBlank())
 
     val fallbackOptions = com.example.data.DarkMaskFirebaseInitializer.readFirebaseOptionsFromResources(context)
     assertNotNull("readFirebaseOptionsFromResources returned null!", fallbackOptions)
     assertEquals(DarkMaskConstants.FIREBASE_PROJECT_ID, fallbackOptions!!.projectId)
     assertEquals(appId, fallbackOptions.applicationId)
-    assertTrue(fallbackOptions.databaseUrl.orEmpty().startsWith("https://dark-mask-ai-r-default-rtdb.firebaseio.com"))
+    assertTrue(
+        "fallbackOptions.databaseUrl mismatch (actual='${fallbackOptions.databaseUrl}')",
+        fallbackOptions.databaseUrl.orEmpty().trimEnd('/') == DarkMaskConstants.FIREBASE_DATABASE_URL.trimEnd('/')
+    )
 
-    val app = if (FirebaseApp.getApps(context).isEmpty()) {
-      FirebaseApp.initializeApp(context)
-    } else {
-      FirebaseApp.getInstance()
-    }
-    assertNotNull("FirebaseApp.initializeApp returned null!", app)
+    val app = com.example.data.DarkMaskFirebaseInitializer.ensureInitialized(context)
+    assertNotNull(
+        "DarkMaskFirebaseInitializer.ensureInitialized returned null! error=${com.example.data.DarkMaskFirebaseInitializer.lastInitError}",
+        app
+    )
     assertEquals(DarkMaskConstants.FIREBASE_PROJECT_ID, app!!.options.projectId)
 
     val auth = FirebaseAuth.getInstance(app)
@@ -58,8 +67,14 @@ class FirebaseInitDiagnosticTest {
 
     val authClient = FirebaseAdminAuthClient(context)
     val dbClient = FirebaseAdminDatabaseClient(context)
-    assertTrue("FirebaseAdminAuthClient.isConfigured was FALSE!", authClient.isConfigured)
-    assertTrue("FirebaseAdminDatabaseClient.isConfigured was FALSE!", dbClient.isConfigured)
+    assertTrue(
+        "FirebaseAdminAuthClient.isConfigured was FALSE! err=${authClient.configurationError}",
+        authClient.isConfigured
+    )
+    assertTrue(
+        "FirebaseAdminDatabaseClient.isConfigured was FALSE! err=${dbClient.configurationError}",
+        dbClient.isConfigured
+    )
   }
 
   @Test

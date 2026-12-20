@@ -75,6 +75,7 @@ import com.example.ui.screens.AppEditorBottomSheet
 import com.example.ui.screens.AppsScreen
 import com.example.ui.screens.CategoriesScreen
 import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.MainAiUpdateScreen
 import com.example.ui.screens.PricingScreen
 import com.example.ui.screens.StoreSettingsScreen
 import com.example.ui.theme.ElectricBlue
@@ -319,17 +320,41 @@ private fun AuthorizedAdminShell(
                       showAppEditor = true
                     }
                 )
-                AdminDestination.AI_CONTROL -> AiControlCenterScreen(
-                    systemConfig = state.snapshot.systemConfig,
-                    isSynced = state.snapshot.systemConfigSynced,
-                    syncError = state.snapshot.systemConfigError,
-                    busySection = state.busyAiSection,
-                    feedback = state.aiFeedback,
-                    onRefresh = viewModel::refreshSystemConfig,
-                    onSaveMaintenance = viewModel::saveAiMaintenance,
-                    onSaveBranding = viewModel::saveAiBranding,
-                    onSaveUpdate = viewModel::saveAiUpdate
-                )
+                AdminDestination.AI_CONTROL -> {
+                  if (state.showUpdateManager) {
+                    MainAiUpdateScreen(
+                        update = state.snapshot.systemConfig.update,
+                        isSynced = state.snapshot.systemConfigSynced,
+                        syncError = state.snapshot.systemConfigError,
+                        busySection = state.busyAiSection,
+                        feedback = state.aiFeedback,
+                        inspectedApk = state.inspectedApk,
+                        apkInspectProgress = state.apkInspectProgress,
+                        apkInspectError = state.apkInspectError,
+                        isVerifying = state.isVerifyingUpdate,
+                        verification = state.updateVerification,
+                        onBack = viewModel::closeUpdateManager,
+                        onSaveUpdate = viewModel::saveAiUpdate,
+                        onPublishUpdate = viewModel::publishAiUpdate,
+                        onDisableUpdate = viewModel::disableAiUpdate,
+                        onInspectApk = viewModel::inspectMainAiApk,
+                        onClearInspectedApk = viewModel::clearInspectedApk,
+                        onTestConfig = viewModel::verifyAiUpdateConfig
+                    )
+                  } else {
+                    AiControlCenterScreen(
+                        systemConfig = state.snapshot.systemConfig,
+                        isSynced = state.snapshot.systemConfigSynced,
+                        syncError = state.snapshot.systemConfigError,
+                        busySection = state.busyAiSection,
+                        feedback = state.aiFeedback,
+                        onRefresh = viewModel::refreshSystemConfig,
+                        onSaveMaintenance = viewModel::saveAiMaintenance,
+                        onSaveBranding = viewModel::saveAiBranding,
+                        onOpenUpdateManager = viewModel::openUpdateManager
+                    )
+                  }
+                }
                 AdminDestination.APPS -> AppsScreen(
                     publishedApps = state.snapshot.publishedApps,
                     draftApps = state.snapshot.draftApps,

@@ -10,10 +10,16 @@ import com.darkmask.core.StoreApp
 import com.darkmask.core.StoreCategory
 import com.darkmask.core.StoreSettings
 import com.darkmask.core.SubscriptionPlan
+import android.content.Context
+import android.net.Uri
 import com.example.data.AdminDatabaseSnapshot
 import com.example.data.AdminRepository
+import com.example.data.ApkInspector
 import com.example.data.AuthResult
 import com.example.data.DashboardMetrics
+import com.example.data.InspectedApkInfo
+import com.example.data.UpdateConfigVerifier
+import com.example.data.UpdateVerificationReport
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -41,6 +47,9 @@ enum class AiControlSection {
   MAINTENANCE,
   BRANDING,
   UPDATE,
+  PUBLISH_UPDATE,
+  DISABLE_UPDATE,
+  TEST_UPDATE,
   REFRESH
 }
 
@@ -61,13 +70,20 @@ data class AdminUiState(
     val isBusy: Boolean = false,
     val busyAiSection: AiControlSection? = null,
     val aiFeedback: AiControlFeedback = AiControlFeedback(),
+    val showUpdateManager: Boolean = false,
+    val inspectedApk: InspectedApkInfo? = null,
+    val apkInspectProgress: Float? = null,
+    val apkInspectError: String? = null,
+    val isVerifyingUpdate: Boolean = false,
+    val updateVerification: UpdateVerificationReport? = null,
     val syncError: String? = null,
     val snackbarMessage: String? = null,
     val activeTab: AdminDestination = AdminDestination.DASHBOARD
 )
 
 class AdminViewModel(
-    private val repository: AdminRepository
+    private val repository: AdminRepository,
+    private val updateVerifier: UpdateConfigVerifier = UpdateConfigVerifier()
 ) : ViewModel() {
 
   private val _uiState = MutableStateFlow(
@@ -154,7 +170,15 @@ class AdminViewModel(
   }
 
   fun selectTab(tab: AdminDestination) {
-    _uiState.update { it.copy(activeTab = tab) }
+    _uiState.update { it.copy(activeTab = tab, showUpdateManager = false) }
+  }
+
+  fun openUpdateManager() {
+    _uiState.update { it.copy(activeTab = AdminDestination.AI_CONTROL, showUpdateManager = true) }
+  }
+
+  fun closeUpdateManager() {
+    _uiState.update { it.copy(showUpdateManager = false) }
   }
 
   fun clearSnackbar() {
@@ -340,7 +364,7 @@ class AdminViewModel(
 
   fun saveAiUpdate(config: AiUpdateConfig) = runAiAction(
       section = AiControlSection.UPDATE,
-      successMessage = "Main AI update settings synced live to Firebase.",
+      successMessage = "Main AI update settings saved to Firebase.",
       block = { repository.saveAiUpdate(config) },
       onSuccessApply = { saved, snap ->
         snap.copy(
@@ -350,6 +374,112 @@ class AdminViewModel(
         )
       }
   )
+
+  fun publishAiUpdate(config: AiUpdateConfig) = runAiAction(
+      section = AiControlSection.PUBLISH_UPDATE,
+      successMessage = if (config.forceUpdate) {
+        "Published v${config.latestVersion} (FORCE UPDATE live on Firebase)."
+      } else {
+        "Published v${config.latestVersion} (Optional update live on Firebase)."
+      },
+      block = { repository.publishAiUpdate(config) },
+      onSuccessApply = { saved, snap ->
+        snap.copy(
+            systemConfig = snap.systemConfig.copy(update = saved),
+            systemConfigSynced = true,
+            systemConfigError = null
+        )
+      }
+  )
+
+  fun disableAiUpdate(currentConfig: AiUpdateConfig) = runAiAction(
+      section = AiControlSection.DISABLE_UPDATE,
+      successMessage = "Main AI update prompts disabled live on Firebase.",
+      block = { repository.disableAiUpdate(currentConfig) },
+      onSuccessApply = { saved, snap ->
+        snap.copy(
+            systemConfig = snap.systemConfig.copy(update = saved),
+            systemConfigSynced = true,
+            systemConfigError = null
+        )
+      }
+  )
+
+  fun inspectMainAiApk(context: Context, uri: Uri) {
+    viewModelScope.launch {
+      _uiState.update {
+        it.copy(
+            apkInspectProgress = 0.05f,
+            apkInspectError = null,
+            inspectedApk = null
+        )
+      }
+      val result = ApkInspector.inspectUri(context.applicationContext, uri) { fraction ->
+        _uiState.update { it.copy(apkInspectProgress = fraction) }
+      }
+      result.fold(
+          onSuccess = { info ->
+            _uiState.update {
+              it.copy(
+                  apkInspectProgress = null,
+                  inspectedApk = info,
+                  apkInspectError = info.rejectionReason,
+                  snackbarMessage = info.rejectionReason
+                      ?: "Inspected ${info.packageName} v${info.versionName} (${info.versionCode})"
+              )
+            }
+          },
+          onFailure = { err ->
+            val msg = err.message ?: "Unable to inspect selected APK."
+            _uiState.update {
+              it.copy(
+                  apkInspectProgress = null,
+                  inspectedApk = null,
+                  apkInspectError = msg,
+                  snackbarMessage = msg
+              )
+            }
+          }
+      )
+    }
+  }
+
+  fun clearInspectedApk() {
+    _uiState.update {
+      it.copy(inspectedApk = null, apkInspectProgress = null, apkInspectError = null)
+    }
+  }
+
+  fun verifyAiUpdateConfig(config: AiUpdateConfig, installedVersionCode: Int) {
+    viewModelScope.launch {
+      _uiState.update {
+        it.copy(
+            isVerifyingUpdate = true,
+            busyAiSection = AiControlSection.TEST_UPDATE,
+            updateVerification = null
+        )
+      }
+      val report = updateVerifier.verify(config, installedVersionCode)
+      val feedbackMsg = when {
+        !report.configValid -> report.validationError ?: "Update configuration is invalid."
+        report.networkError != null -> report.networkError
+        report.warningMessage != null -> report.warningMessage
+        else -> "Configuration verified — ${report.expectedBehavior.label}."
+      }
+      _uiState.update {
+        it.copy(
+            isVerifyingUpdate = false,
+            busyAiSection = null,
+            updateVerification = report,
+            aiFeedback = AiControlFeedback(
+                section = AiControlSection.TEST_UPDATE,
+                message = feedbackMsg,
+                isError = !report.configValid || report.networkError != null
+            )
+        )
+      }
+    }
+  }
 
   private fun <T> runAiAction(
       section: AiControlSection,

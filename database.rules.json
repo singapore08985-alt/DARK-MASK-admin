@@ -43,13 +43,13 @@
       ".read": true,
       ".write": "auth != null && auth.uid === 'N5ey5hz8abSKpLmhqGWFAeTwika2'",
       "maintenance": {
-        ".validate": "newData.hasChild('enabled') && newData.child('enabled').isBoolean()"
+        ".validate": "newData.hasChild('enabled') && newData.child('enabled').isBoolean() && (!newData.child('title').exists() || newData.child('title').isString()) && (!newData.child('description').exists() || newData.child('description').isString()) && (!newData.child('statusLabel').exists() || newData.child('statusLabel').isString()) && (!newData.child('estimatedReopenAt').exists() || newData.child('estimatedReopenAt').isString() || newData.child('estimatedReopenAt').isNumber())"
       },
       "branding": {
-        ".validate": "(!newData.child('logoUrl').exists() || newData.child('logoUrl').val() === '' || newData.child('logoUrl').val().matches(/^https:\\/\\/.+/)) && (!newData.child('iconUrl').exists() || newData.child('iconUrl').val() === '' || newData.child('iconUrl').val().matches(/^https:\\/\\/.+/))"
+        ".validate": "(!newData.child('appName').exists() || newData.child('appName').isString()) && (!newData.child('tagline').exists() || newData.child('tagline').isString()) && (!newData.child('logoUrl').exists() || (newData.child('logoUrl').isString() && (newData.child('logoUrl').val() === '' || newData.child('logoUrl').val().matches(/^https:\\/\\/.+/)))) && (!newData.child('iconUrl').exists() || (newData.child('iconUrl').isString() && (newData.child('iconUrl').val() === '' || newData.child('iconUrl').val().matches(/^https:\\/\\/.+/))))"
       },
       "update": {
-        ".validate": "(!newData.child('apkDownloadUrl').exists() || newData.child('apkDownloadUrl').val() === '' || newData.child('apkDownloadUrl').val().matches(/^https:\\/\\/.+/))"
+        ".validate": "(!newData.child('enabled').exists() || newData.child('enabled').isBoolean()) && (!newData.child('latestVersion').exists() || newData.child('latestVersion').isString()) && (!newData.child('latestVersionCode').exists() || newData.child('latestVersionCode').isNumber()) && (!newData.child('updateTitle').exists() || newData.child('updateTitle').isString()) && (!newData.child('updateDescription').exists() || newData.child('updateDescription').isString()) && (!newData.child('title').exists() || newData.child('title').isString()) && (!newData.child('description').exists() || newData.child('description').isString()) && (!newData.child('releaseNotes').exists() || newData.child('releaseNotes').isString()) && (!newData.child('notifyEnabled').exists() || newData.child('notifyEnabled').isBoolean()) && (!newData.child('forceUpdate').exists() || newData.child('forceUpdate').isBoolean()) && (!newData.child('publishedAt').exists() || newData.child('publishedAt').isNumber()) && (!newData.child('apkDownloadUrl').exists() || (newData.child('apkDownloadUrl').isString() && (newData.child('apkDownloadUrl').val() === '' || newData.child('apkDownloadUrl').val().matches(/^https:\\/\\/.+/))))"
       }
     }
   }

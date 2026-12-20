@@ -124,11 +124,12 @@ class MainAiControlCenterTest {
     val (repo, _, db) = createRepo()
     val invalid = repo.saveAiUpdate(
         AiUpdateConfig(
+            enabled = true,
+            forceUpdate = true,
             latestVersion = "2.5.0",
-            title = "Major Update",
-            apkDownloadUrl = "javascript:alert(1)",
-            notifyEnabled = true,
-            forceUpdate = true
+            latestVersionCode = 12,
+            updateTitle = "Major Update",
+            apkDownloadUrl = "javascript:alert(1)"
         )
     )
     assertTrue(invalid.isFailure)
@@ -136,18 +137,21 @@ class MainAiControlCenterTest {
 
     val valid = repo.saveAiUpdate(
         AiUpdateConfig(
+            enabled = true,
+            forceUpdate = true,
             latestVersion = "2.5.0",
-            title = "Major Update",
-            description = "Performance boost",
+            latestVersionCode = 12,
+            updateTitle = "Major Update",
+            updateDescription = "Performance boost",
             releaseNotes = "- Faster responses\n- Bug fixes",
-            apkDownloadUrl = "https://cdn.example.com/darkmask-2.5.0.apk",
-            notifyEnabled = true,
-            forceUpdate = true
+            apkDownloadUrl = "https://cdn.example.com/darkmask-2.5.0.apk"
         )
     )
     assertTrue(valid.isSuccess)
     val update = db.appliedUpdates.last()
     assertEquals("2.5.0", update["systemConfig/update/latestVersion"])
+    assertEquals(12, update["systemConfig/update/latestVersionCode"])
+    assertEquals(true, update["systemConfig/update/enabled"])
     assertEquals(true, update["systemConfig/update/notifyEnabled"])
     assertEquals(true, update["systemConfig/update/forceUpdate"])
     assertEquals("https://cdn.example.com/darkmask-2.5.0.apk", update["systemConfig/update/apkDownloadUrl"])
@@ -239,7 +243,7 @@ class MainAiControlCenterUiTest {
             onRefresh = {},
             onSaveMaintenance = { savedCount++ },
             onSaveBranding = {},
-            onSaveUpdate = {}
+            onOpenUpdateManager = {}
         )
       }
     }

@@ -86,7 +86,7 @@ fun AiControlCenterScreen(
     onRefresh: () -> Unit,
     onSaveMaintenance: (AiMaintenanceConfig) -> Unit,
     onSaveBranding: (AiBrandingConfig) -> Unit,
-    onSaveUpdate: (AiUpdateConfig) -> Unit,
+    onOpenUpdateManager: () -> Unit,
     modifier: Modifier = Modifier
 ) {
   val maintenanceLive = systemConfig.maintenance
@@ -256,13 +256,11 @@ fun AiControlCenterScreen(
         )
       }
 
-      // 3. AI Update Management
+      // 3. Main AI Update Management Launcher
       item {
-        AiUpdateCard(
+        AiUpdateLaunchCard(
             update = systemConfig.update,
-            isSaving = busySection == AiControlSection.UPDATE,
-            feedback = feedback,
-            onSaveUpdate = onSaveUpdate
+            onOpenUpdateManager = onOpenUpdateManager
         )
       }
 

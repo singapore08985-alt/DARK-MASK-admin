@@ -294,49 +294,19 @@ internal fun AiBrandingCard(
 }
 
 @Composable
-internal fun AiUpdateCard(
+internal fun AiUpdateLaunchCard(
     update: AiUpdateConfig,
-    isSaving: Boolean,
-    feedback: AiControlFeedback,
-    onSaveUpdate: (AiUpdateConfig) -> Unit
+    onOpenUpdateManager: () -> Unit
 ) {
-  var latestVersion by remember { mutableStateOf(update.latestVersion) }
-  var title by remember { mutableStateOf(update.title) }
-  var description by remember { mutableStateOf(update.description) }
-  var releaseNotes by remember { mutableStateOf(update.releaseNotes) }
-  var apkDownloadUrl by remember { mutableStateOf(update.apkDownloadUrl) }
-  var notifyEnabled by remember { mutableStateOf(update.notifyEnabled) }
-  var forceUpdate by remember { mutableStateOf(update.forceUpdate) }
-  var validationError by remember { mutableStateOf<String?>(null) }
-
-  LaunchedEffect(
-      update.updatedAt,
-      update.latestVersion,
-      update.title,
-      update.description,
-      update.releaseNotes,
-      update.apkDownloadUrl,
-      update.notifyEnabled,
-      update.forceUpdate
-  ) {
-    latestVersion = update.latestVersion
-    title = update.title
-    description = update.description
-    releaseNotes = update.releaseNotes
-    apkDownloadUrl = update.apkDownloadUrl
-    notifyEnabled = update.notifyEnabled
-    forceUpdate = update.forceUpdate
-  }
-
   val badgeColor = when {
-    forceUpdate -> CrimsonGlow
-    notifyEnabled -> AmberGlow
-    else -> TextMuted
+    !update.enabled -> TextMuted
+    update.forceUpdate -> CrimsonGlow
+    else -> AmberGlow
   }
   val badgeLabel = when {
-    forceUpdate -> "Force On"
-    notifyEnabled -> "Notify On"
-    else -> "Standby"
+    !update.enabled -> "Disabled"
+    update.forceUpdate -> "Force On"
+    else -> "Optional On"
   }
 
   GlassCard(
@@ -345,11 +315,12 @@ internal fun AiUpdateCard(
           .testTag("ai_update_card"),
       accentBrush = Brush.linearGradient(
           listOf(
-              if (forceUpdate) CrimsonGlow.copy(alpha = 0.65f) else NeonPurple.copy(alpha = 0.55f),
+              if (update.forceUpdate) CrimsonGlow.copy(alpha = 0.65f) else NeonPurple.copy(alpha = 0.55f),
               ElectricBlue.copy(alpha = 0.4f)
           )
       ),
-      contentPadding = PaddingValues(18.dp)
+      contentPadding = PaddingValues(18.dp),
+      onClick = onOpenUpdateManager
   ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
       Row(
@@ -371,149 +342,64 @@ internal fun AiUpdateCard(
           ) {
             Icon(
                 imageVector = Icons.Rounded.SystemUpdate,
-                contentDescription = "AI Updates",
+                contentDescription = "Main AI Update Management",
                 tint = NeonPurpleSoft,
                 modifier = Modifier.size(22.dp)
             )
           }
           Column {
             Text(
-                text = "AI Update Manager",
-                style = MaterialTheme.typography.titleLarge,
+                text = "MAIN AI UPDATE MANAGEMENT",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = TextPrimary
             )
             Text(
-                text = "systemConfig/update",
+                text = "systemConfig/update • Force Update & APK Verifier",
                 style = MaterialTheme.typography.labelSmall,
                 color = ElectricBlueSoft
             )
           }
         }
-        NeonBadge(text = badgeLabel, color = badgeColor, dot = forceUpdate || notifyEnabled)
+        NeonBadge(text = badgeLabel, color = badgeColor, dot = update.enabled)
       }
 
-      OutlinedTextField(
-          value = latestVersion,
-          onValueChange = { latestVersion = it; validationError = null },
-          label = { Text("Latest Version (e.g., 2.4.0)") },
-          singleLine = true,
+      Row(
           modifier = Modifier
               .fillMaxWidth()
-              .testTag("ai_update_version_input")
-      )
-      OutlinedTextField(
-          value = title,
-          onValueChange = { title = it; validationError = null },
-          label = { Text("Update Title") },
-          singleLine = true,
-          modifier = Modifier
-              .fillMaxWidth()
-              .testTag("ai_update_title_input")
-      )
-      OutlinedTextField(
-          value = description,
-          onValueChange = { description = it },
-          label = { Text("Update Description") },
-          minLines = 2,
-          modifier = Modifier
-              .fillMaxWidth()
-              .testTag("ai_update_description_input")
-      )
-      OutlinedTextField(
-          value = releaseNotes,
-          onValueChange = { releaseNotes = it },
-          label = { Text("Release Notes") },
-          minLines = 3,
-          modifier = Modifier
-              .fillMaxWidth()
-              .testTag("ai_update_notes_input")
-      )
-      OutlinedTextField(
-          value = apkDownloadUrl,
-          onValueChange = { apkDownloadUrl = it; validationError = null },
-          label = { Text("APK Download URL (https://)") },
-          singleLine = true,
-          modifier = Modifier
-              .fillMaxWidth()
-              .testTag("ai_update_apk_url_input")
-      )
-
-      ToggleRow(
-          label = "Enable Update Notifications",
-          checked = notifyEnabled,
-          onCheckedChange = { notifyEnabled = it; validationError = null }
-      )
-
-      ToggleRow(
-          label = "Force Update Required",
-          checked = forceUpdate,
-          onCheckedChange = {
-            forceUpdate = it
-            if (it) notifyEnabled = true
-            validationError = null
-          }
-      )
-
-      if (forceUpdate) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(CrimsonGlow.copy(alpha = 0.12f))
-                .border(1.dp, CrimsonGlow.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                .padding(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-          Icon(
-              imageVector = Icons.Rounded.WarningAmber,
-              contentDescription = null,
-              tint = CrimsonGlow,
-              modifier = Modifier.size(18.dp)
+              .clip(RoundedCornerShape(12.dp))
+              .background(ObsidianSurface.copy(alpha = 0.72f))
+              .border(1.dp, GlassBorderSubtle.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+              .padding(12.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+              text = "Latest: ${update.latestVersion.ifBlank { "—" }}" +
+                  if (update.latestVersionCode > 0) " (code ${update.latestVersionCode})" else "",
+              style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+              color = TextPrimary
           )
           Text(
-              text = "Force Update blocks older Main AI builds until users install the new APK URL.",
+              text = if (update.apkDownloadUrl.isNotBlank()) {
+                "APK URL configured • Tap to manage, test or publish"
+              } else {
+                "No APK URL configured yet"
+              },
               style = MaterialTheme.typography.bodySmall,
               color = TextSecondary
           )
         }
       }
 
-      val activeMessage = validationError
-          ?: feedback.takeIf { it.section == AiControlSection.UPDATE }?.message
-      val activeIsError = validationError != null ||
-          (feedback.section == AiControlSection.UPDATE && feedback.isError)
-      SectionFeedbackBanner(message = activeMessage, isError = activeIsError)
-
-      if (isSaving) {
-        SavingIndicatorRow("Syncing update settings to Firebase…")
-      } else {
-        NeonGradientButton(
-            text = "Save Update Settings",
-            icon = Icons.Rounded.Save,
-            onClick = {
-              val candidate = AiUpdateConfig(
-                  latestVersion = latestVersion.trim(),
-                  title = title.trim(),
-                  description = description.trim(),
-                  releaseNotes = releaseNotes.trim(),
-                  apkDownloadUrl = apkDownloadUrl.trim(),
-                  notifyEnabled = notifyEnabled,
-                  forceUpdate = forceUpdate
-              )
-              val err = StoreValidators.validateAiUpdate(candidate)
-              if (err != null) {
-                validationError = err
-              } else {
-                validationError = null
-                onSaveUpdate(candidate)
-              }
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("save_ai_update_button")
-        )
-      }
+      NeonGradientButton(
+          text = "Open Update Management",
+          icon = Icons.Rounded.SystemUpdate,
+          onClick = onOpenUpdateManager,
+          modifier = Modifier
+              .fillMaxWidth()
+              .testTag("open_update_manager_button")
+      )
     }
   }
 }

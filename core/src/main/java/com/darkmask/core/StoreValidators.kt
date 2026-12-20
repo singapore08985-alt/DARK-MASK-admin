@@ -118,18 +118,67 @@ object StoreValidators {
     return null
   }
 
-  fun validateAiUpdate(config: AiUpdateConfig): String? {
-    if ((config.notifyEnabled || config.forceUpdate) && config.latestVersion.trim().isEmpty()) {
-      return "Latest version is required when update notifications or force update are enabled."
+  const val ADMIN_PACKAGE_NAME = "com.aistudio.darkmask.admwxq"
+  const val PUBLIC_STORE_PACKAGE_NAME = "com.aistudio.darkmask.store"
+
+  private val FORBIDDEN_UPDATE_URL_MARKERS = listOf(
+      "com.aistudio.darkmask.admwxq",
+      "com.aistudio.darkmask.store",
+      "dark-mask-ai-admin",
+      "darkmask-admin",
+      "darkmask_admin",
+      "dark-mask-ai-public-store",
+      "publicstore-debug",
+      "appstore-debug"
+  )
+
+  fun validateMainAiApkPackage(packageName: String?): String? {
+    val clean = packageName?.trim().orEmpty()
+    if (clean.isEmpty()) {
+      return "Unable to read package name from the selected APK."
     }
-    if ((config.notifyEnabled || config.forceUpdate) && config.title.trim().length < 2) {
-      return "Update title is required when update notifications or force update are enabled."
+    if (clean == ADMIN_PACKAGE_NAME) {
+      return "Rejected: This is the Admin Panel APK ($ADMIN_PACKAGE_NAME), not the Main DARK MASK AI APK."
     }
-    if ((config.notifyEnabled || config.forceUpdate) && !isValidRequiredHttpsUrl(config.apkDownloadUrl)) {
-      return "A valid https:// APK download URL is required when update notifications or force update are enabled."
+    if (clean == PUBLIC_STORE_PACKAGE_NAME) {
+      return "Rejected: This is the Infotech Success App Store APK ($PUBLIC_STORE_PACKAGE_NAME), not the Main DARK MASK AI APK."
     }
-    if (!config.notifyEnabled && !config.forceUpdate && !isValidOptionalHttpsUrl(config.apkDownloadUrl)) {
+    return null
+  }
+
+  fun isForbiddenMainAiUrl(rawUrl: String): Boolean {
+    val lower = rawUrl.trim().lowercase(Locale.US)
+    return FORBIDDEN_UPDATE_URL_MARKERS.any { lower.contains(it) }
+  }
+
+  fun validateAiUpdate(config: AiUpdateConfig, forPublish: Boolean = false): String? {
+    val requireLiveFields = forPublish || config.enabled || config.forceUpdate
+    if (requireLiveFields && config.latestVersion.trim().isEmpty()) {
+      return "Latest version name is required (e.g., 2.4.0)."
+    }
+    if (requireLiveFields && config.latestVersionCode <= 0) {
+      return "Latest version code must be a positive number (e.g., 12)."
+    }
+    if (config.latestVersionCode < 0) {
+      return "Latest version code cannot be negative."
+    }
+    if (requireLiveFields && config.updateTitle.trim().length < 2) {
+      return "Update title must be at least 2 characters."
+    }
+    if (requireLiveFields && config.apkDownloadUrl.trim().isEmpty()) {
+      return "Main AI APK download URL is required before enabling or publishing."
+    }
+    if (requireLiveFields && !isValidRequiredHttpsUrl(config.apkDownloadUrl)) {
+      return "APK download URL must be a valid https:// link."
+    }
+    if (!requireLiveFields && !isValidOptionalHttpsUrl(config.apkDownloadUrl)) {
       return "APK download URL must start with https://."
+    }
+    if (config.apkDownloadUrl.isNotBlank() && isForbiddenMainAiUrl(config.apkDownloadUrl)) {
+      return "Rejected: APK URL appears to reference the Admin or App Store APK. Use the actual Main AI APK URL."
+    }
+    if (config.apkPackageName.isNotBlank()) {
+      validateMainAiApkPackage(config.apkPackageName)?.let { return it }
     }
     return null
   }

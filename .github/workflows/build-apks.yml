@@ -94,6 +94,22 @@ jobs:
             echo "::error::app/google-services.json is missing! Sync this project to GitHub (so app/google-services.json is committed) or set the GOOGLE_SERVICES_JSON (base64) repository secret."
             exit 1
           fi
+          python3 -c '
+          import json, sys
+          data = json.load(open("app/google-services.json"))
+          info = data.get("project_info", {})
+          pid = info.get("project_id", "")
+          url = info.get("firebase_url", "")
+          clients = data.get("client", [])
+          pkgs = [c.get("client_info", {}).get("android_client_info", {}).get("package_name", "") for c in clients]
+          print(f"Verified app/google-services.json: project_id={pid}, firebase_url={url}, packages={pkgs}")
+          if pid != "dark-mask-ai-r":
+              print("::error::project_id must be dark-mask-ai-r", file=sys.stderr); sys.exit(1)
+          if "com.aistudio.darkmask.admwxq" not in pkgs:
+              print("::error::package_name com.aistudio.darkmask.admwxq missing", file=sys.stderr); sys.exit(1)
+          if not url.startswith("https://dark-mask-ai-r-default-rtdb.firebaseio.com"):
+              print("::error::firebase_url missing or invalid in google-services.json", file=sys.stderr); sys.exit(1)
+          '
           if [ -n "$PUBLIC_GOOGLE_SERVICES_JSON" ]; then
             printf '%s' "$PUBLIC_GOOGLE_SERVICES_JSON" | base64 --decode > publicstore/google-services.json
           elif [ ! -f publicstore/google-services.json ]; then

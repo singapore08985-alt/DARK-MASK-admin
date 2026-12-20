@@ -370,24 +370,18 @@ class AdminRepository(
 
   suspend fun saveAiUpdate(rawConfig: AiUpdateConfig): Result<AiUpdateConfig> {
     val uid = requireOwnerUid().getOrElse { return Result.failure(it) }
-    val normalized = rawConfig.copy(
-        latestVersion = rawConfig.latestVersion.trim(),
-        title = rawConfig.title.trim(),
-        description = rawConfig.description.trim(),
-        releaseNotes = rawConfig.releaseNotes.trim(),
-        apkDownloadUrl = rawConfig.apkDownloadUrl.trim(),
-        updatedAt = clock(),
-        updatedByUid = uid
-    )
-    val error = StoreValidators.validateAiUpdate(normalized)
+    val normalized = normalizeAiUpdate(rawConfig, uid, publishedAtOverride = rawConfig.publishedAt)
+    val error = StoreValidators.validateAiUpdate(normalized, forPublish = false)
     if (error != null) return Result.failure(IllegalArgumentException(error))
 
     val updates = linkedMapOf<String, Any?>()
     updates.putAll(normalized.toFieldUpdates())
     val detail = buildString {
       append("v${normalized.latestVersion.ifBlank { "—" }}")
+      if (normalized.latestVersionCode > 0) append(" (${normalized.latestVersionCode})")
       if (normalized.forceUpdate) append(" • FORCE")
-      else if (normalized.notifyEnabled) append(" • NOTIFY")
+      else if (normalized.enabled) append(" • ENABLED")
+      else append(" • DISABLED")
     }
     val (changePath, changeMap) = changeEntry(
         "AI_UPDATE_CONFIG",
@@ -398,6 +392,70 @@ class AdminRepository(
     updates[changePath] = changeMap
     return dbClient.applyMultiPathUpdate(updates).map { normalized }
   }
+
+  suspend fun publishAiUpdate(rawConfig: AiUpdateConfig): Result<AiUpdateConfig> {
+    val uid = requireOwnerUid().getOrElse { return Result.failure(it) }
+    val now = clock()
+    val normalized = normalizeAiUpdate(
+        rawConfig.copy(enabled = true),
+        uid,
+        publishedAtOverride = now
+    )
+    val error = StoreValidators.validateAiUpdate(normalized, forPublish = true)
+    if (error != null) return Result.failure(IllegalArgumentException(error))
+
+    val updates = linkedMapOf<String, Any?>()
+    updates.putAll(normalized.toFieldUpdates())
+    val mode = if (normalized.forceUpdate) "FORCE UPDATE" else "OPTIONAL UPDATE"
+    val (changePath, changeMap) = changeEntry(
+        "AI_UPDATE_PUBLISH",
+        DarkMaskConstants.DEFAULT_AI_NAME,
+        "Published v${normalized.latestVersion} (${normalized.latestVersionCode}) • $mode",
+        uid
+    )
+    updates[changePath] = changeMap
+    return dbClient.applyMultiPathUpdate(updates).map { normalized }
+  }
+
+  suspend fun disableAiUpdate(currentConfig: AiUpdateConfig): Result<AiUpdateConfig> {
+    val uid = requireOwnerUid().getOrElse { return Result.failure(it) }
+    val normalized = currentConfig.copy(
+        enabled = false,
+        forceUpdate = false,
+        updatedAt = clock(),
+        updatedByUid = uid
+    )
+    val updates = linkedMapOf<String, Any?>()
+    updates.putAll(normalized.toFieldUpdates())
+    val (changePath, changeMap) = changeEntry(
+        "AI_UPDATE_DISABLE",
+        DarkMaskConstants.DEFAULT_AI_NAME,
+        "Disabled update prompts (v${normalized.latestVersion.ifBlank { "—" }})",
+        uid
+    )
+    updates[changePath] = changeMap
+    return dbClient.applyMultiPathUpdate(updates).map { normalized }
+  }
+
+  private fun normalizeAiUpdate(
+      rawConfig: AiUpdateConfig,
+      uid: String,
+      publishedAtOverride: Long
+  ): AiUpdateConfig = rawConfig.copy(
+      latestVersion = rawConfig.latestVersion.trim(),
+      latestVersionCode = rawConfig.latestVersionCode.coerceAtLeast(0),
+      updateTitle = rawConfig.updateTitle.trim(),
+      updateDescription = rawConfig.updateDescription.trim(),
+      releaseNotes = rawConfig.releaseNotes.trim(),
+      apkDownloadUrl = rawConfig.apkDownloadUrl.trim(),
+      publishedAt = publishedAtOverride.coerceAtLeast(0L),
+      apkFileName = rawConfig.apkFileName.trim(),
+      apkFileSizeBytes = rawConfig.apkFileSizeBytes.coerceAtLeast(0L),
+      apkPackageName = rawConfig.apkPackageName.trim(),
+      apkSha256 = rawConfig.apkSha256.trim(),
+      updatedAt = clock(),
+      updatedByUid = uid
+  )
 
   companion object {
     fun computeMetrics(snapshot: AdminDatabaseSnapshot): DashboardMetrics {
